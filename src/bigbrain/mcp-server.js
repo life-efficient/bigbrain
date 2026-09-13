@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 
 import { DEFAULT_RAW_FILE_MAX_BYTES } from './constants.js';
+import { CONTACT_CHANNEL_CONFIDENCES, CONTACT_CHANNEL_STATUSES } from './contact-channels.js';
 import { persistState } from './config.js';
 import { BRAIN_PROFILE_JSON_SCHEMA, authenticatedBrainAbout, loadBrainProfile, saveBrainProfileRevision } from './brain-profile.js';
 import {
@@ -49,10 +50,12 @@ import {
   readRawFile,
   renameBrainPage,
   renameRawFile,
+  setPersonContactChannels,
   updateRawFile,
   updateBrainPage,
   updateBrainPageImages,
   updatePageVisibility,
+  upsertPersonContactChannel,
 } from './page-ops.js';
 import { canonicalPagePath, canonicalPageUrl, isLoopbackHost, localPageUrl } from './page-links.js';
 import { queryPagesByFrontmatter } from './frontmatter-query.js';
@@ -630,6 +633,36 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
     case 'playbooks/keep-in-touch/snooze':
     case 'playbooks_keep_in_touch_snooze':
       return toolJson(await toolKeepInTouchMutation(config, args, actor, 'snooze'));
+    case 'people/contact_channels/upsert':
+    case 'people_contact_channels_upsert': {
+      const page = await upsertPersonContactChannel({
+        config,
+        pagePath: args.page_slug,
+        channel: args.channel,
+        timelineProvenance: args.provenance ? { ...args.provenance, commit_message: args.commit_message } : null,
+        timelineSignificance: args.significance,
+      });
+      if (page.contact_channels_changed) {
+        await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
+        await recordWriteProvenance(config, args.page_slug, { ...args.provenance, significance: args.significance }, args.commit_message);
+      }
+      return toolJson({ ...page, page_health: await quickPageHealthCheck({ config, pagePath: page.path }) });
+    }
+    case 'people/contact_channels/set':
+    case 'people_contact_channels_set': {
+      const page = await setPersonContactChannels({
+        config,
+        pagePath: args.page_slug,
+        channels: args.channels,
+        timelineProvenance: args.provenance ? { ...args.provenance, commit_message: args.commit_message } : null,
+        timelineSignificance: args.significance,
+      });
+      if (page.contact_channels_changed) {
+        await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
+        await recordWriteProvenance(config, args.page_slug, { ...args.provenance, significance: args.significance }, args.commit_message);
+      }
+      return toolJson({ ...page, page_health: await quickPageHealthCheck({ config, pagePath: page.path }) });
+    }
     case 'playbooks/comprehension':
     case 'playbooks_comprehension':
       return toolJson(await toolComprehensionGet(config, args, actor, authConfig));
@@ -1755,6 +1788,26 @@ function toolDefinitions(config = null) {
       inputSchema: keepInTouchSnoozeSchema(),
     },
     {
+      name: 'people/contact_channels/upsert',
+      description: 'Add one evidence-backed contact channel to an existing people page without replacing its compiled content. Repeating the same channel is idempotent; this tool never creates a person page.',
+      inputSchema: personContactChannelUpsertSchema(),
+    },
+    {
+      name: 'people_contact_channels_upsert',
+      description: 'Alias for people/contact_channels/upsert for clients that do not support slash tool names.',
+      inputSchema: personContactChannelUpsertSchema(),
+    },
+    {
+      name: 'people/contact_channels/set',
+      description: 'Set the complete structured contact-channel list on an existing people page. Use an empty array only when channel assessment was intentional and no usable channel is known. This tool never creates a person page.',
+      inputSchema: personContactChannelsSetSchema(),
+    },
+    {
+      name: 'people_contact_channels_set',
+      description: 'Alias for people/contact_channels/set for clients that do not support slash tool names.',
+      inputSchema: personContactChannelsSetSchema(),
+    },
+    {
       name: 'playbooks/comprehension',
       description: 'Read the authenticated user\'s Comprehension guidance, recent page summaries, and prior session history. State lives in a user-scoped playbook overlay, not Brain pages or task pages.',
       inputSchema: comprehensionReadSchema(),
@@ -2211,6 +2264,10 @@ const TOOL_POLICIES = {
   playbooks_keep_in_touch_set_priority: { layer: 'create', scopes: ['brain:create', 'brain:write'] },
   'playbooks/keep-in-touch/snooze': { layer: 'create', scopes: ['brain:create', 'brain:write'] },
   playbooks_keep_in_touch_snooze: { layer: 'create', scopes: ['brain:create', 'brain:write'] },
+  'people/contact_channels/upsert': { layer: 'create', scopes: ['brain:create', 'brain:write'] },
+  people_contact_channels_upsert: { layer: 'create', scopes: ['brain:create', 'brain:write'] },
+  'people/contact_channels/set': { layer: 'create', scopes: ['brain:create', 'brain:write'] },
+  people_contact_channels_set: { layer: 'create', scopes: ['brain:create', 'brain:write'] },
   'playbooks/comprehension': { layer: 'read', scopes: ['brain:read'] },
   playbooks_comprehension: { layer: 'read', scopes: ['brain:read'] },
   'playbooks/comprehension/setup': { layer: 'create', scopes: ['brain:create', 'brain:write'] },
@@ -2298,6 +2355,10 @@ const GIT_SYNC_MUTATION_TOOLS = new Set([
   'playbooks_keep_in_touch_set_priority',
   'playbooks/keep-in-touch/snooze',
   'playbooks_keep_in_touch_snooze',
+  'people/contact_channels/upsert',
+  'people_contact_channels_upsert',
+  'people/contact_channels/set',
+  'people_contact_channels_set',
 ]);
 
 function requireMutationMetadata(name, args) {
@@ -2313,7 +2374,7 @@ function requireMutationMetadata(name, args) {
 }
 
 function requirePageTimelineSignificance(name, args) {
-  if (!['create_page', 'update_page', 'attach_page_images'].includes(name)) return null;
+  if (!['create_page', 'update_page', 'attach_page_images', 'people/contact_channels/upsert', 'people_contact_channels_upsert', 'people/contact_channels/set', 'people_contact_channels_set'].includes(name)) return null;
   try {
     return timelineSignificanceSchema.parse(args?.significance);
   } catch (error) {
@@ -2442,6 +2503,11 @@ function pageEditPathsForTool(name, args) {
     case 'playbooks_keep_in_touch_set_priority':
     case 'playbooks/keep-in-touch/snooze':
     case 'playbooks_keep_in_touch_snooze':
+      return [args.page_slug].filter(Boolean);
+    case 'people/contact_channels/upsert':
+    case 'people_contact_channels_upsert':
+    case 'people/contact_channels/set':
+    case 'people_contact_channels_set':
       return [args.page_slug].filter(Boolean);
     case 'create_raw_file_with_page':
       return [args.page_path].filter(Boolean);
@@ -2593,6 +2659,50 @@ function keepInTouchSnoozeSchema() {
       days: { type: 'integer', minimum: 1, maximum: 3650, default: 7 },
     },
     required: ['page_slug'],
+  };
+}
+
+function contactChannelInputSchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      type: { type: 'string', minLength: 1, maxLength: 64, description: 'Channel kind such as email, phone, whatsapp, linkedin, or address. Future kinds are allowed.' },
+      value: { type: 'string', minLength: 1, maxLength: 2000, description: 'Channel value such as an email address, phone number, profile URL, or postal address.' },
+      label: { type: 'string', maxLength: 120, description: 'Optional label such as work, personal, assistant, or office.' },
+      scope: { type: 'string', maxLength: 64, description: 'Optional scope such as professional, personal, organization, or public.' },
+      status: { type: 'string', enum: CONTACT_CHANNEL_STATUSES, default: 'current' },
+      confidence: { type: 'string', enum: CONTACT_CHANNEL_CONFIDENCES },
+      observed_at: { type: 'string', description: 'Optional date or timestamp when the channel was observed.' },
+      evidence_ref: { type: 'string', maxLength: 1000, description: 'Optional pointer to the source or canonical evidence page. Timeline provenance remains authoritative.' },
+    },
+    required: ['type', 'value'],
+  };
+}
+
+function personContactChannelUpsertSchema() {
+  return {
+    type: 'object',
+    properties: {
+      ...mutationProperties(),
+      page_slug: { type: 'string', description: 'Existing canonical people page slug such as people/alice.' },
+      channel: contactChannelInputSchema(),
+      significance: { type: 'string', enum: TIMELINE_SIGNIFICANCE_VALUES, default: 'patch' },
+    },
+    required: ['page_slug', 'channel', 'significance', ...mutationRequired()],
+  };
+}
+
+function personContactChannelsSetSchema() {
+  return {
+    type: 'object',
+    properties: {
+      ...mutationProperties(),
+      page_slug: { type: 'string', description: 'Existing canonical people page slug such as people/alice.' },
+      channels: { type: 'array', maxItems: 50, items: contactChannelInputSchema(), description: 'Complete contact-channel list. Use [] only after intentionally assessing that no usable channel is known.' },
+      significance: { type: 'string', enum: TIMELINE_SIGNIFICANCE_VALUES, default: 'minor' },
+    },
+    required: ['page_slug', 'channels', 'significance', ...mutationRequired()],
   };
 }
 

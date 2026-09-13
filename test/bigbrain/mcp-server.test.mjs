@@ -2613,6 +2613,80 @@ test('MCP domain registry and page membership stay separate while schemas follow
   }
 });
 
+test('MCP exposes a people-only contact-channel write-through', async () => {
+  const fixture = await createFixture('bigbrain-mcp-contact-channels-');
+  let running;
+  try {
+    const config = await loadConfig({ configPath: fixture.configPath });
+    running = await startMcpServer({ config, host: '127.0.0.1', port: 0, authToken: 'secret', syncIntervalMs: 0 });
+    const listed = await rpc(running.url, 'tools/list', {}, 'secret');
+    const upsertTool = listed.result.tools.find((tool) => tool.name === 'people/contact_channels/upsert');
+    const setTool = listed.result.tools.find((tool) => tool.name === 'people/contact_channels/set');
+    assert.ok(upsertTool);
+    assert.ok(setTool);
+    assert.deepEqual(upsertTool.inputSchema.properties.channel.required, ['type', 'value']);
+    assert.equal(setTool.inputSchema.properties.channels.items.properties.status.enum.includes('do_not_use'), true);
+
+    const created = await rpc(running.url, 'tools/call', {
+      name: 'create_page',
+      arguments: {
+        path: 'people/channel-mcp-test',
+        title: 'Channel MCP Test',
+        compiled_truth: 'A person page for channel mutation testing.',
+        timeline_entry: 'Created for channel mutation testing.',
+      },
+    }, 'secret');
+    assert.equal(created.error, undefined, created.error?.message);
+
+    const written = await rpc(running.url, 'tools/call', {
+      name: 'people/contact_channels/upsert',
+      arguments: {
+        page_slug: 'people/channel-mcp-test',
+        channel: { type: 'whatsapp', value: '+966 50 765 4321', confidence: 'high' },
+      },
+    }, 'secret');
+    assert.equal(written.error, undefined, written.error?.message);
+    assert.equal(written.result.structuredContent.contact_channels_changed, true);
+    assert.deepEqual(written.result.structuredContent.frontmatter.contact_channels, [{
+      type: 'whatsapp',
+      value: '+966 50 765 4321',
+      confidence: 'high',
+    }]);
+    assert.equal(written.result.structuredContent.page_health.ok, true);
+    assert.equal(written.result.structuredContent.timeline_entries[0].provenance.source_type, 'assistant_chat');
+
+    const duplicate = await rpc(running.url, 'tools/call', {
+      name: 'people/contact_channels/upsert',
+      arguments: {
+        page_slug: 'people/channel-mcp-test',
+        channel: { type: 'whatsapp', value: '+966507654321' },
+      },
+    }, 'secret');
+    assert.equal(duplicate.error, undefined, duplicate.error?.message);
+    assert.equal(duplicate.result.structuredContent.contact_channels_changed, false);
+    assert.equal(duplicate.result.structuredContent.timeline_entries.length, written.result.structuredContent.timeline_entries.length);
+
+    const organization = await rpc(running.url, 'tools/call', {
+      name: 'create_page',
+      arguments: {
+        path: 'organizations/not-a-person',
+        title: 'Not a Person',
+        compiled_truth: 'An organization page for boundary testing.',
+        timeline_entry: 'Created for boundary testing.',
+      },
+    }, 'secret');
+    assert.equal(organization.error, undefined, organization.error?.message);
+    const wrongType = await rpc(running.url, 'tools/call', {
+      name: 'people/contact_channels/upsert',
+      arguments: { page_slug: 'organizations/not-a-person', channel: { type: 'phone', value: '+1 555 0100' } },
+    }, 'secret');
+    assert.match(wrongType.error.message, /require a people page/);
+  } finally {
+    await running?.close();
+    await fs.rm(fixture.rootDir, { recursive: true, force: true });
+  }
+});
+
 async function rpc(url, method, params, token) {
   const requestParams = { ...(params || {}) };
   const callName = method === 'tools/call' ? requestParams.name : null;
@@ -2626,6 +2700,8 @@ async function rpc(url, method, params, token) {
     'playbooks/keep-in-touch/log_contact', 'playbooks_keep_in_touch_log_contact',
     'playbooks/keep-in-touch/set_priority', 'playbooks_keep_in_touch_set_priority',
     'playbooks/keep-in-touch/snooze', 'playbooks_keep_in_touch_snooze',
+    'people/contact_channels/upsert', 'people_contact_channels_upsert',
+    'people/contact_channels/set', 'people_contact_channels_set',
   ]);
   const skipMutationMetadata = requestParams.__withoutMutationMetadata === true;
   const skipTimelineSignificance = requestParams.__withoutTimelineSignificance === true;
@@ -2643,7 +2719,7 @@ async function rpc(url, method, params, token) {
       },
     };
   }
-  if (['create_page', 'update_page', 'attach_page_images'].includes(callName) && !skipTimelineSignificance) {
+  if (['create_page', 'update_page', 'attach_page_images', 'people/contact_channels/upsert', 'people_contact_channels_upsert', 'people/contact_channels/set', 'people_contact_channels_set'].includes(callName) && !skipTimelineSignificance) {
     requestParams.arguments = {
       ...(requestParams.arguments || {}),
       significance: requestParams.arguments?.significance || 'minor',

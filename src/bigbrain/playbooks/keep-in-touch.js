@@ -24,7 +24,7 @@ export async function buildKeepInTouchPayload(config, db, { actor = null, now = 
       recordType: KEEP_IN_TOUCH_RECORD_TYPE,
       limit: 500,
     }),
-    listPages(db, { type: 'people' }),
+    listPages(db, { type: 'people', includeFrontmatter: true }),
   ]);
   const pageMap = new Map(people.map((person) => [person.slug, person]));
   const nowMs = now.getTime();
@@ -55,6 +55,7 @@ export async function buildKeepInTouchPayload(config, db, { actor = null, now = 
         slug: person.slug,
         title: person.title,
         summary: person.summary,
+        ...contactChannelsForPage(person),
       })),
   };
 }
@@ -172,6 +173,7 @@ function hydrateRecord(record, page, nowMs) {
     page_slug: pageSlug,
     title: page?.title || pageSlug,
     summary: page?.summary || '',
+    ...contactChannelsForPage(page),
     status: data.status || 'active',
     priority: normalizePriority(data.priority ?? 3),
     stage: normalizeStage(data.stage),
@@ -183,6 +185,25 @@ function hydrateRecord(record, page, nowMs) {
     overdue_days: overdueDays,
     updated_at: record.updated_at,
   };
+}
+
+function contactChannelsForPage(page) {
+  if (!page || page.frontmatter_json === undefined) return {};
+  const frontmatter = parseFrontmatterJson(page.frontmatter_json);
+  return Object.prototype.hasOwnProperty.call(frontmatter, 'contact_channels')
+    ? { contact_channels: frontmatter.contact_channels }
+    : {};
+}
+
+function parseFrontmatterJson(value) {
+  if (value && typeof value === 'object') return value;
+  if (typeof value !== 'string' || !value.trim()) return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 function compareKeepInTouchRecords(left, right) {

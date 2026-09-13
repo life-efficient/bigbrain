@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import { CANONICAL_SCHEMA_DIRS } from './constants.js';
+import { normalizeContactChannels } from './contact-channels.js';
 
 const FOLDER_RULES = [
   ['people', 'One page per human being. File by the person as the primary subject.'],
@@ -52,6 +53,26 @@ export function schemaDescription() {
         due: 'optional YYYY-MM-DD',
       },
       body: 'current task context above --- plus append-only ## Timeline evidence log',
+    },
+    people_page_shape: {
+      path: 'people/<person-slug>.md',
+      frontmatter: {
+        contact_channels: 'optional array of structured, evidence-backed contact channel objects; an absent field means not yet assessed, while [] means intentionally assessed and no usable channel is currently known',
+      },
+      contact_channel: {
+        type: 'channel kind such as email, phone, whatsapp, linkedin, or address; open for future kinds',
+        value: 'channel value such as an email address, phone number, profile URL, or postal address',
+        label: 'optional disambiguating label such as work, personal, assistant, or office',
+        scope: 'optional professional, personal, organization, or public scope',
+        status: ['current', 'uncertain', 'stale', 'do_not_use'],
+        confidence: ['high', 'medium', 'low'],
+        observed_at: 'optional timestamp or date for the observation',
+        evidence_ref: 'optional pointer to the source or canonical evidence page; provenance remains on the timeline entry',
+      },
+      notes: [
+        'Contact channels are evidence-backed hints, not a preferred-channel or relationship-mode schema.',
+        'Keep in Touch, Outreach, and other playbooks must not store their state in this field.',
+      ],
     },
     timeline_entry: {
       occurred_at: 'YYYY-MM-DD or ISO timestamp for when the underlying event happened; defaults to now and may be overridden for historical ingestion',
@@ -172,6 +193,15 @@ export function renderSchemaMarkdown() {
     '- Use `tasks/` for actionable work by default; use canonical subject pages or owning collection `.raw/` folders for durable knowledge and evidence.',
     '- Treat `inbox/`, `sources/`, and `ops/` as legacy or domain-specific overlays, not generic default destinations.',
     '- Store attached files under per-collection `.raw/` directories, not directly in entity directories.',
+    '',
+    '## People Page Shape',
+    '',
+    '- Canonical path pattern: `people/<person-slug>.md`.',
+    '- `contact_channels` is optional structured frontmatter. An absent field means not yet assessed; `contact_channels: []` means intentionally assessed and no usable channel is currently known.',
+    '- Each channel has a `type` and `value`, with optional `label`, `scope`, `status`, `confidence`, `observed_at`, and `evidence_ref` fields.',
+    '- Channel types remain open for future kinds. Current examples include `email`, `phone`, `whatsapp`, `linkedin`, and `address`.',
+    '- Contact channels are evidence-backed hints. They do not encode a preferred channel, relationship mode, playbook enrollment, cadence, outreach stage, or sent/reply state.',
+    '- Provenance for a channel change belongs on the page timeline entry that caused it; `evidence_ref` is only a pointer.',
     '- Repo documentation pages such as directory `README.md` and `FILING.md` files are not canonical brain pages and should be excluded from indexing.',
   );
   return `${lines.join('\n')}\n`;
@@ -215,6 +245,13 @@ export function validatePageShape(parsedPage) {
         headings: parsedPage.timelineHeadingCount,
       },
     });
+  }
+  if (parsedPage.type === 'people' && parsedPage.frontmatter?.contact_channels !== undefined) {
+    try {
+      normalizeContactChannels(parsedPage.frontmatter.contact_channels);
+    } catch (error) {
+      findings.push({ type: 'invalid_contact_channels', details: error.message });
+    }
   }
   return findings;
 }

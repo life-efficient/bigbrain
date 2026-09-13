@@ -14,6 +14,7 @@ test('dashboard Keep in Touch playbook stores an overlay and logs contact on the
   try {
     await writeMarkdown(fixture.brainHome, 'people/alice.md', `---
 title: Alice Example
+contact_channels: [{"type":"whatsapp","value":"+966 50 123 4567","confidence":"high"}]
 ---
 # Alice Example
 
@@ -28,6 +29,11 @@ Relationship context.
     const empty = await fetch(`${url}/api/playbooks/keep-in-touch`).then((response) => response.json());
     assert.equal(empty.summary.enrolled, 0);
     assert.deepEqual(empty.people.map((person) => person.slug), ['people/alice', 'people/bob']);
+    assert.deepEqual(empty.people.find((person) => person.slug === 'people/alice').contact_channels, [{
+      type: 'whatsapp',
+      value: '+966 50 123 4567',
+      confidence: 'high',
+    }]);
 
     const enrolled = await post(url, 'enroll', {
       page_slug: 'people/alice',
@@ -40,6 +46,11 @@ Relationship context.
     assert.equal(enrolled.records[0].title, 'Alice Example');
     assert.equal(enrolled.records[0].priority, 2);
     assert.equal(enrolled.records[0].is_due, true);
+    assert.deepEqual(enrolled.records[0].contact_channels, [{
+      type: 'whatsapp',
+      value: '+966 50 123 4567',
+      confidence: 'high',
+    }]);
 
     const prioritized = await post(url, 'set-priority', { page_slug: 'people/alice', priority: 1 });
     assert.equal(prioritized.records[0].priority, 1);

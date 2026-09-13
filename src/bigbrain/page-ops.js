@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { DEFAULT_RAW_FILE_MAX_BYTES } from './constants.js';
+import { normalizeContactChannels, upsertContactChannel } from './contact-channels.js';
 import { assertRegisteredPageDomains } from './domains.js';
 import { parseMarkdownPage } from './markdown.js';
 import { assertSafePublicRawPath, isSafePublicRawPath } from './public-raw-policy.js';
@@ -411,6 +412,64 @@ export async function updateBrainPage({ config, pagePath, compiledTruth = undefi
   });
   await fs.writeFile(safeBrainPath(config.brainDir, relative), markdown, 'utf8');
   return readBrainPage({ config, pagePath: relative });
+}
+
+export async function upsertPersonContactChannel({
+  config,
+  pagePath,
+  channel,
+  timelineProvenance = null,
+  timelineSignificance = 'patch',
+}) {
+  const relative = normalizePagePath(pagePath);
+  assertAllowedPagePath(relative);
+  const existing = await readBrainPage({ config, pagePath: relative });
+  assertPeoplePage(existing, relative);
+  const merge = upsertContactChannel(existing.frontmatter.contact_channels, channel);
+  if (!merge.changed) return { ...existing, contact_channels_changed: false };
+
+  const updated = await updateBrainPage({
+    config,
+    pagePath: relative,
+    body: existing.body,
+    frontmatterValues: { contact_channels: merge.channels },
+    timelineEntry: `Added ${merge.channel.type} contact channel.`,
+    timelineProvenance,
+    timelineSignificance,
+  });
+  return { ...updated, contact_channels_changed: true };
+}
+
+export async function setPersonContactChannels({
+  config,
+  pagePath,
+  channels,
+  timelineProvenance = null,
+  timelineSignificance = 'minor',
+}) {
+  const relative = normalizePagePath(pagePath);
+  assertAllowedPagePath(relative);
+  const existing = await readBrainPage({ config, pagePath: relative });
+  assertPeoplePage(existing, relative);
+  const normalized = normalizeContactChannels(channels);
+  const previous = existing.frontmatter.contact_channels;
+  const unchanged = Array.isArray(previous) && JSON.stringify(normalized) === JSON.stringify(previous);
+  if (unchanged) return { ...existing, contact_channels_changed: false };
+
+  const updated = await updateBrainPage({
+    config,
+    pagePath: relative,
+    body: existing.body,
+    frontmatterValues: { contact_channels: normalized },
+    timelineEntry: `${normalized.length ? 'Updated' : 'Assessed'} contact channels.`,
+    timelineProvenance,
+    timelineSignificance,
+  });
+  return { ...updated, contact_channels_changed: true };
+}
+
+function assertPeoplePage(page, pagePath) {
+  if (page.type !== 'people') throw new Error(`Contact channels require a people page: ${pagePath}`);
 }
 
 export async function updateBrainPageImages({

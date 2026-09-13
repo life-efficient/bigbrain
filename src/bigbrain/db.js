@@ -708,10 +708,16 @@ export async function deletePageIndex(db, slug) {
   raw.prepare('DELETE FROM pages WHERE slug = ?').run(slug);
 }
 
-export async function listPages(db, { type = null, includeTimeline = false } = {}) {
-  const columns = includeTimeline
-    ? 'slug, title, type, summary, updated_at, timeline'
-    : 'slug, title, type, summary, updated_at';
+export async function listPages(db, { type = null, includeTimeline = false, includeFrontmatter = false } = {}) {
+  const columns = [
+    'slug',
+    'title',
+    'type',
+    'summary',
+    'updated_at',
+    ...(includeTimeline ? ['timeline'] : []),
+    ...(includeFrontmatter ? ['frontmatter_json'] : []),
+  ].join(', ');
   if (db.backend === 'postgres') {
     const result = type
       ? await db.query(`SELECT ${columns} FROM pages WHERE type = $1 ORDER BY slug`, [type])

@@ -334,6 +334,17 @@ user-directed operation. The dashboard can filter the graph by domain, and
 domain-scoped previews redact links to pages outside the selected domain at
 render time without modifying canonical Markdown.
 
+### People contact channels
+
+People pages may optionally carry a `contact_channels` frontmatter array. Each
+entry has a `type` and `value`, with optional `label`, `scope`, `status`,
+`confidence`, `observed_at`, and `evidence_ref` fields. An absent field means
+the page has not been assessed for channels; `contact_channels: []` means it
+was intentionally assessed and no usable channel is currently known. Channel
+entries are evidence-backed hints, not a preferred-channel, relationship-mode,
+Keep in Touch, or Outreach state. Channel changes are recorded on the page
+timeline with source provenance.
+
 Task pages are individual files under `tasks/`:
 
 ```yaml

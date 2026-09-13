@@ -19,10 +19,12 @@ import {
   readRawFile,
   renameBrainPage,
   renameRawFile,
+  setPersonContactChannels,
   updateRawFile,
   updateBrainPage,
   updateBrainPageImages,
   updatePageVisibility,
+  upsertPersonContactChannel,
 } from '../../src/bigbrain/page-ops.js';
 import { syncBrain } from '../../src/bigbrain/sync.js';
 
@@ -32,6 +34,62 @@ const TEST_TIMELINE_PROVENANCE = {
   source_label: 'Page ops test',
   source_message: 'Page ops test source message',
 };
+
+test('person contact channels are structured, idempotent, and separate from page content', async () => {
+  const fixture = await createFixture('bigbrain-page-ops-contact-channels-');
+  try {
+    const config = await loadConfig({ configPath: fixture.configPath });
+    const created = await createBrainPage({
+      config,
+      pagePath: 'people/contact-example',
+      title: 'Contact Example',
+      body: '# Contact Example\n\nA person with a verified WhatsApp route.',
+      timelineEntry: 'Created contact example.',
+      timelineProvenance: TEST_TIMELINE_PROVENANCE,
+    });
+    const first = await upsertPersonContactChannel({
+      config,
+      pagePath: created.path,
+      channel: {
+        type: 'WhatsApp',
+        value: ' +966 50 123 4567 ',
+        scope: 'personal',
+        confidence: 'high',
+        observed_at: '2026-09-13T10:00:00.000Z',
+      },
+      timelineProvenance: { ...TEST_TIMELINE_PROVENANCE, event_id: 'test:contact-channel:1', source_type: 'whatsapp' },
+    });
+    assert.equal(first.contact_channels_changed, true);
+    assert.deepEqual(first.frontmatter.contact_channels, [{
+      type: 'whatsapp',
+      value: '+966 50 123 4567',
+      scope: 'personal',
+      confidence: 'high',
+      observed_at: '2026-09-13T10:00:00.000Z',
+    }]);
+    assert.match(first.body, /verified WhatsApp route/);
+
+    const duplicate = await upsertPersonContactChannel({
+      config,
+      pagePath: created.path,
+      channel: { type: 'whatsapp', value: '+966501234567', confidence: 'low' },
+      timelineProvenance: { ...TEST_TIMELINE_PROVENANCE, event_id: 'test:contact-channel:duplicate', source_type: 'whatsapp' },
+    });
+    assert.equal(duplicate.contact_channels_changed, false);
+    assert.equal(duplicate.timeline_entries.length, first.timeline_entries.length);
+
+    const assessedEmpty = await setPersonContactChannels({
+      config,
+      pagePath: created.path,
+      channels: [],
+      timelineProvenance: { ...TEST_TIMELINE_PROVENANCE, event_id: 'test:contact-channel:clear', source_type: 'assistant_chat' },
+    });
+    assert.deepEqual(assessedEmpty.frontmatter.contact_channels, []);
+    assert.match(assessedEmpty.timeline, /Assessed contact channels/);
+  } finally {
+    await fs.rm(fixture.rootDir, { recursive: true, force: true });
+  }
+});
 
 test('page ops create and update brain pages with frontmatter, body, and timeline', async () => {
   const fixture = await createFixture('bigbrain-page-ops-');

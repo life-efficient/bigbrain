@@ -203,6 +203,14 @@ Each page should have:
 - optional frontmatter for metadata
 - body content with relative links
 
+People pages may additionally use an optional `contact_channels` frontmatter
+array. Entries contain a channel `type` and `value`, with optional labels,
+scope, status, confidence, observation time, and an evidence pointer. The
+field is absent until assessment; an explicit empty array records that an
+assessment found no usable channel. It is evidence-backed contact metadata,
+not relationship mode, playbook state, or outreach lifecycle state. The
+timeline entry causing a channel update remains the authoritative provenance.
+
 ### Page Shape
 
 Generic canonical pages should use:

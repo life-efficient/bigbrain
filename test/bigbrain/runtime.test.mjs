@@ -1768,6 +1768,9 @@ test('schema and filing guidance stay inspectable', async () => {
     assert.match(markdown, /Write timeline text as a concise, subject-first summary/);
     assert.doesNotMatch(markdown, /Meeting Page Shape/);
     assert.match(markdown, /Task Page Shape/);
+    assert.match(markdown, /People Page Shape/);
+    assert.match(markdown, /contact_channels: \[\]/);
+    assert.match(markdown, /do not encode a preferred channel/i);
     assert.match(markdown, /status.*open.*in_progress.*waiting.*done.*archived/s);
     assert.match(markdown, /readiness.*underspecified.*ready/s);
     assert.match(markdown, /execution_mode.*agent.*user.*interactive/s);
