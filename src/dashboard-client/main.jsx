@@ -595,7 +595,7 @@ function DashboardApp() {
 
   const handleGraphNodeOpen = useEffectEvent(async (slug, record = true) => {
     if (!slug) return;
-    loadedNavigationRef.current = `${navigationRef.current.view}|${slug}|false`;
+    loadedNavigationRef.current = `${navigationRef.current.view}|${slug}|false|${navigationRef.current.domain}`;
     if (record) navigate({ slug, focus: false, image: null });
     const requestId = previewRequestRef.current + 1;
     previewRequestRef.current = requestId;
@@ -627,7 +627,7 @@ function DashboardApp() {
 
   const handleGraphNodeSelect = useEffectEvent(async (slug, record = true) => {
     if (!slug) return;
-    loadedNavigationRef.current = `graph|${slug}|true`;
+    loadedNavigationRef.current = `graph|${slug}|true|${navigationRef.current.domain}`;
     if (record) navigate({ view: 'graph', slug, focus: true, image: null });
     const previewRequestId = previewRequestRef.current + 1;
     const focusRequestId = lineageRequestRef.current + 1;
@@ -692,7 +692,7 @@ function DashboardApp() {
   });
 
   useEffect(() => {
-    const key = `${navigation.view}|${navigation.slug || ''}|${navigation.focus}`;
+    const key = `${navigation.view}|${navigation.slug || ''}|${navigation.focus}|${navigation.domain}`;
     if (loadedNavigationRef.current === key) return;
     loadedNavigationRef.current = key;
     if (navigation.slug) {
@@ -701,7 +701,7 @@ function DashboardApp() {
     } else {
       resetGraphFocus();
     }
-  }, [navigation.view, navigation.slug, navigation.focus]);
+  }, [navigation.view, navigation.slug, navigation.focus, navigation.domain]);
 
   function handleDemoModeChange(nextDemoMode) {
     demoModeRef.current = nextDemoMode;
@@ -802,7 +802,7 @@ function DashboardApp() {
       setActiveGraphSlug(data.slug || null);
       setPreview({ status: 'ready', href, sourceSlug, ...data });
       if (data.slug) {
-        loadedNavigationRef.current = `${navigationRef.current.view}|${data.slug}|false`;
+        loadedNavigationRef.current = `${navigationRef.current.view}|${data.slug}|false|${navigationRef.current.domain}`;
         navigate({ slug: data.slug, focus: false });
       }
     } catch (error) {
