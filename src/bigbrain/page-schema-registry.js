@@ -10,7 +10,7 @@ import { CANONICAL_SCHEMA_DIRS } from './constants.js';
 
 export const PAGE_SCHEMA_REGISTRY_FILENAME = 'page-schemas.yaml';
 export const PAGE_SCHEMA_REGISTRY_VERSION = 1;
-export const PAGE_SCHEMA_DEFAULTS_VERSION = 10;
+export const PAGE_SCHEMA_DEFAULTS_VERSION = 11;
 
 // Only replace shipped defaults; explicit local sharing policies remain intact.
 const LEGACY_ANONYMISED_DESCRIPTIONS = {
@@ -26,6 +26,12 @@ const LEGACY_ANONYMISED_DESCRIPTIONS = {
   "anonymised_asks": [
     "Evidence-backed, externally shareable requests for contributions from potential new participants in the deal, such as capital, compute supply, customers, acquisition, delivery or introductions. Each complete sentence states the participant sought and their role. Excludes documents, clarification, approvals and follow-ups owed by parties already involved; record actionable prerequisites as linked tasks. Use an empty array when no external ask is established. Never invent an ask to complete the record. Omit identifying details, private economics and unsupported commitments."
   ]
+};
+
+// Exact defaults shipped before direct commercial prose guidance.
+const LEGACY_DEAL_PROSE_DESCRIPTIONS = {
+  "anonymised_description": "Externally shareable, evidence-backed description with company, project and person names removed. Lead with the actual offering or requirement, proposed transaction and strongest differentiators. Preserve specific technology and capabilities, geography, capacity, scale, traction, commercial figures and terms; retain evidenced family pedigree and government relationships when authorised for the audience. Do not suppress useful facts merely because their combination is distinctive or potentially recognisable, and do not replace them with generic sector labels. Preserve specific material uncertainty, but avoid routine defensive qualification or diligence boilerplate. Do not invent traction, authority, commitments or relationships. Exclude private contact details, URLs, internal sourcing routes and strategy unless explicitly authorised for the audience. Separate from the internal summary.",
+  "anonymised_stage_comment": "Concise, evidence-backed, externally shareable explanation of the current deal stage: what has progressed, the next concrete step or outstanding dependency, and which party role needs to act when known. Remove company, project and person names, private sourcing routes, contact details and internal strategy. Preserve useful commercial specifics and material uncertainty. Explain pending documents or decisions here without turning them into external asks; asks seek contributions from new participants. Do not invent progress, commitments or blockers. Leave blank when no current evidence supports a comment. Review this comment whenever the stage changes."
 };
 
 const SCHEMA_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
@@ -451,6 +457,20 @@ function applyPageSchemaDefaultsMigration(registry, config, version, added) {
       if (!schema.fields.anonymised_stage_comment) {
         schema.fields.anonymised_stage_comment = { ...definition };
         added.push(`${id}.anonymised_stage_comment`);
+      }
+    }
+    return;
+  }
+  if (version === 11) {
+    const fields = dealMetadataFields();
+    for (const [id, schema] of Object.entries(registry.schemas)) {
+      if (normalizePathPrefix(schema.path_prefix) !== 'deals') continue;
+      for (const [field, previousDescription] of Object.entries(LEGACY_DEAL_PROSE_DESCRIPTIONS)) {
+        const definition = schema.fields?.[field];
+        if (definition && (!definition.description || definition.description === previousDescription)) {
+          definition.description = fields[field].description;
+          added.push(`${id}.${field}.description`);
+        }
       }
     }
     return;

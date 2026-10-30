@@ -128,7 +128,19 @@ Keep evidenced technology, capacity, scale, geography, traction, economics and
 commercial requirements. Preserve authorised differentiators, including family
 pedigree and government relationships, without naming the parties. Do not erase
 useful facts merely because they are distinctive or potentially recognisable.
-Keep specific material uncertainty, but avoid generic defensive caveats. Private
+Use direct, professional commercial prose throughout anonymised titles,
+descriptions, asks and progress comments. Avoid routine attribution such as
+"reported", "reportedly", "the materials describe" or "the company claims".
+State supported deal details directly. Preserve distinctions that change the
+meaning, including planned versus operating capacity, historical versus current
+figures, and indicative versus agreed terms. Never convert disputed, missing or
+unsupported information into an established fact. Every anonymised field is external-facing, including the stage comment. Exclude
+source attribution, source-quality qualifications, evidence-age or retrieval
+commentary, internal verification and private adviser preparation. Keep those
+notes in the private canonical body or linked tasks. Put recipient-relevant
+commercial milestones and counterparty dependencies in the stage comment as
+concrete next steps with the responsible party role. Use dates for commercial
+milestones and deadlines, not source freshness. Avoid blanket diligence disclaimers. Private
 sourcing routes, contact details and strategy remain excluded unless explicitly
 authorised for the audience. Zod is the description authority for both ordinary
 page schemas and the Deals MCP editing fields.

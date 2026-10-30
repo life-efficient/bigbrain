@@ -466,3 +466,31 @@ schemas:
     assert.equal((await migratePageSchemaRegistry(config)).migration.changed, false);
   } finally { await fs.rm(fixture.rootDir, { recursive: true, force: true }); }
 });
+
+
+test('direct deal prose migration upgrades shipped descriptions without changing custom policy or constraints', async () => {
+  const previous = {
+  "anonymised_description": "Externally shareable, evidence-backed description with company, project and person names removed. Lead with the actual offering or requirement, proposed transaction and strongest differentiators. Preserve specific technology and capabilities, geography, capacity, scale, traction, commercial figures and terms; retain evidenced family pedigree and government relationships when authorised for the audience. Do not suppress useful facts merely because their combination is distinctive or potentially recognisable, and do not replace them with generic sector labels. Preserve specific material uncertainty, but avoid routine defensive qualification or diligence boilerplate. Do not invent traction, authority, commitments or relationships. Exclude private contact details, URLs, internal sourcing routes and strategy unless explicitly authorised for the audience. Separate from the internal summary.",
+  "anonymised_stage_comment": "Concise, evidence-backed, externally shareable explanation of the current deal stage: what has progressed, the next concrete step or outstanding dependency, and which party role needs to act when known. Remove company, project and person names, private sourcing routes, contact details and internal strategy. Preserve useful commercial specifics and material uncertainty. Explain pending documents or decisions here without turning them into external asks; asks seek contributions from new participants. Do not invent progress, commitments or blockers. Leave blank when no current evidence supports a comment. Review this comment whenever the stage changes."
+};
+  for (const customized of [false, true]) {
+    const fixture = await createFixture('bigbrain-direct-deal-prose-');
+    try {
+      const config = await loadConfig({ configPath: fixture.configPath });
+      const schema = { path_prefix: 'deals', fields: {
+        anonymised_description: { type: 'string', required: true, maxLength: 2000, description: customized ? 'Custom audience policy.' : previous.anonymised_description },
+        anonymised_stage_comment: { type: 'string', description: previous.anonymised_stage_comment },
+      } };
+      await fs.writeFile(path.join(fixture.brainHome, PAGE_SCHEMA_REGISTRY_FILENAME), JSON.stringify({ schema_version: 1, defaults_version: 10, schemas: { deals: schema } }));
+      const migrated = await migratePageSchemaRegistry(config);
+      const fields = migrated.registry.schemas.deals.fields;
+      if (customized) assert.equal(fields.anonymised_description.description, 'Custom audience policy.');
+      else assert.match(fields.anonymised_description.description, /direct, professional commercial prose/);
+      assert.match(fields.anonymised_stage_comment.description, /next concrete step/);
+      assert.match(fields.anonymised_stage_comment.description, /without routine attribution/);
+      assert.equal(fields.anonymised_description.required, true);
+      assert.equal(fields.anonymised_description.maxLength, 2000);
+      assert.equal((await migratePageSchemaRegistry(config)).migration.changed, false);
+    } finally { await fs.rm(fixture.rootDir, { recursive: true, force: true }); }
+  }
+});

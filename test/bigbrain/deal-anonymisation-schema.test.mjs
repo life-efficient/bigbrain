@@ -18,6 +18,13 @@ test('anonymisation guidance removes names while preserving substantive differen
   assert.match(descriptions.anonymised_description.description, /family pedigree and government relationships when authorised/);
   assert.match(descriptions.anonymised_description.description, /potentially recognisable/);
   assert.match(descriptions.anonymised_description.description, /specific material uncertainty/);
+  assert.match(descriptions.anonymised_description.description, /direct, professional commercial prose/);
+  assert.match(descriptions.anonymised_description.description, /planned versus operating capacity/);
+  assert.match(descriptions.anonymised_description.description, /Never turn disputed, missing or unsupported/);
+  assert.match(descriptions.anonymised_description.description, /commercial milestones and counterparty dependencies belong in anonymised_stage_comment/);
+  assert.match(descriptions.anonymised_stage_comment.description, /next concrete step/);
+  assert.match(descriptions.anonymised_stage_comment.description, /Exclude source attribution, evidence-age or retrieval commentary/);
+  assert.match(descriptions.anonymised_stage_comment.description, /not source freshness/);
   assert.match(descriptions.anonymised_asks.description, /Excludes documents/);
   assert.match(descriptions.anonymised_asks.description, /empty array/);
   assert.equal(dealMetadataSchema.safeParse({ anonymised_title: '40 MW Nordic compute campus', anonymised_description: 'A family-backed platform developing 40 MW of compute capacity, seeking capital and offtake partners.', anonymised_asks: ['Seeking offtake partners for 10 MW of capacity.'] }).success, true);
