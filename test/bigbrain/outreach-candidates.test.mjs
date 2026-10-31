@@ -7,6 +7,7 @@ import { initializeBrainHome, loadConfig } from '../../src/bigbrain/config.js';
 import { openDatabase, listPages } from '../../src/bigbrain/db.js';
 import { syncBrain } from '../../src/bigbrain/sync.js';
 import { createOutreachAudience } from '../../src/bigbrain/overlays/outreach.js';
+import { handleOutreachRequest } from '../../src/bigbrain/overlays/outreach-http.js';
 import { createOutreachCandidate, resolveOutreachCandidate, buildCandidatePayload } from '../../src/bigbrain/overlays/outreach-candidates.js';
 
 async function fixture() {
@@ -15,13 +16,15 @@ async function fixture() {
   const { configPath } = await initializeBrainHome(home, { env: { ...process.env, BIGBRAIN_POINTER_PATH: path.join(root, 'pointer'), BIGBRAIN_STATE_ROOT: path.join(root, 'state') } });
   await fs.mkdir(path.join(home, 'people'), { recursive: true });
   await fs.mkdir(path.join(home, 'organizations'), { recursive: true });
+  await fs.mkdir(path.join(home, 'meetings'), { recursive: true });
+  await fs.writeFile(path.join(home, 'meetings/research-note.md'), '---\ntitle: Research discussion\nsummary: Discussion mentioning Alice, participation unconfirmed.\n---\n# Research discussion\nReference to [[people/alice|Alice Smith]]; this is not proof she attended.\n');
   await fs.writeFile(path.join(home, 'people/alice.md'), '---\ntitle: Alice Smith\naliases: [Alice Jones]\ncontact_channels:\n  - type: linkedin\n    value: https://www.linkedin.com/in/alice-smith/\n---\n# Alice\n');
   await fs.writeFile(path.join(home, 'organizations/acme.md'), '---\ntitle: Acme\n---\n# Acme\n');
   const config = await loadConfig({ configPath });
   await syncBrain({ config, apiKey: null });
   const db = await openDatabase(config);
   await createOutreachAudience(db, { id: 'riyadh', name: 'Riyadh', description: 'Riyadh investors' });
-  return { db, home, cleanup: async () => { db.raw.close(); await fs.rm(root, { recursive: true, force: true }); } };
+  return { db, home, config, cleanup: async () => { db.raw.close(); await fs.rm(root, { recursive: true, force: true }); } };
 }
 const discovery = { id: 'new-person', kind: 'people', audience_id: 'riyadh', name: 'New Person', role: 'CIO', organization_name: 'Acme', location: 'Riyadh', source_url: 'https://example.com/team', fit_reason: 'Current CIO based in Riyadh' };
 
@@ -75,5 +78,56 @@ test('Candidate owner, revision, kind, evidence and URL validation reject unsafe
     await assert.rejects(() => createOutreachCandidate(f.db, { ...discovery, id: 'unsafe', source_url: 'javascript:alert(1)' }), { statusCode: 400 });
     await assert.rejects(() => createOutreachCandidate(f.db, { ...discovery, id: 'unsafe', contact_channels: [{ channel: 'linkedin', value: 'https://linkedin.com/company/acme' }] }), { statusCode: 400 });
     await assert.rejects(() => createOutreachCandidate(f.db, { ...discovery, name: 'Replace existing' }), { statusCode: 409 });
+  } finally { await f.cleanup(); }
+});
+
+
+test('Candidate HTTP flow links existing pages into owner-local outreach and exposes attributed context', async () => {
+  const f = await fixture();
+  const call = (route, method = 'GET', body = {}, actor = null) => handleOutreachRequest(f.config, f.db, { method }, new URL('http://localhost/api/overlays/outreach' + route), { actor, readJsonRequest: async () => body });
+  try {
+    const before = await fs.readFile(path.join(f.home, 'people/alice.md'), 'utf8');
+    const staged = await call('/candidates', 'POST', { ...discovery, name: 'Alice Smith' });
+    assert.equal(staged.candidates[0].status, 'pending');
+    assert.equal(staged.people.length, 0, 'Staging does not enroll a canonical person');
+    assert.equal(staged.candidates[0].matches[0].page_slug, 'people/alice');
+    const resolved = await call('/candidates/resolve', 'POST', { id: discovery.id, expected_revision: 1, decision: 'link', page_slug: 'people/alice', resolution_note: 'Reviewed current organization, role and canonical identity evidence.' });
+    assert.equal(resolved.candidates[0].status, 'linked');
+    assert.equal(resolved.people[0].page_slug, 'people/alice');
+    assert.equal(resolved.prospects[0].page_slug, 'people/alice');
+    assert.equal(resolved.prospects[0].status, 'pending', 'Identity matching is not qualification approval');
+    assert.equal(resolved.prospects[0].fit_reason, discovery.fit_reason);
+    const context = await call('/context?page_slug=people/alice');
+    assert.equal(context.page_slug, 'people/alice');
+    assert.equal(context.sources[0].page_slug, 'people/alice');
+    assert.ok(context.sources.some(source => source.page_slug === 'meetings/research-note'));
+    assert.equal(context.coverage.external_conversations_checked, false);
+    assert.ok(context.warnings.some(warning => warning.includes('do not establish a personal relationship')));
+    assert.equal(context.outreach.prospects.length, 1);
+    await call('/templates', 'POST', { id: 'intro', audience_id: 'riyadh', name: 'Introduction', channel: 'linkedin', body: 'Hello Alice, would you like to connect?' });
+    const prospect = resolved.prospects[0];
+    await call('/prospects/review', 'POST', { id: prospect.id, expected_revision: prospect.revision, status: 'qualified', review_note: 'Role and location checked against current evidence.' });
+    const sampled = await call('/messages/sample', 'POST', { id: 'draft-context', prospect_id: prospect.id, channel: 'linkedin' });
+    const draft = sampled.messages[0];
+    assert.ok(draft.brain_context.sources.some(source => source.page_slug === 'meetings/research-note'));
+    assert.equal(draft.message, 'Hello Alice, would you like to connect?', 'Internal context is not concatenated into outbound copy');
+    await fs.appendFile(path.join(f.home, 'meetings/research-note.md'), '\nAdditional attributed relationship evidence for review.\n');
+    await syncBrain({ config: f.config, apiKey: null });
+    const approved = await call('/messages/approve', 'POST', { id: draft.id, expected_revision: draft.revision });
+    const approvedDraft = approved.messages[0];
+    assert.equal(approvedDraft.status, 'draft');
+    assert.equal(approvedDraft.approved_message, draft.message);
+    assert.equal(approvedDraft.brain_context.snapshot_id, draft.brain_context.snapshot_id, 'Preparation snapshot remains immutable');
+    assert.notEqual(approvedDraft.approved_brain_context.snapshot_id, draft.brain_context.snapshot_id, 'Approval captures refreshed canonical context');
+    assert.equal(approvedDraft.approved_brain_context.coverage.external_conversations_checked, false);
+    const other = { email: 'other@example.com' };
+    assert.equal((await call('', 'GET', {}, other)).candidates.length, 0);
+    assert.equal((await call('', 'GET', {}, other)).people.length, 0);
+    assert.equal((await call('/context?page_slug=people/alice', 'GET', {}, other)).outreach.prospects.length, 0);
+    assert.equal(await fs.readFile(path.join(f.home, 'people/alice.md'), 'utf8'), before, 'Staging and linking preserve canonical source files');
+    await assert.rejects(() => call('/candidates'), { statusCode: 405 });
+    await assert.rejects(() => call('/candidates/resolve'), { statusCode: 405 });
+    await assert.rejects(() => call('/context?page_slug=people/alice', 'POST'), { statusCode: 405 });
+    await assert.rejects(() => call('/candidates/resolve', 'POST', { id: discovery.id, expected_revision: 2, decision: 'reject', resolution_note: 'Reject' }, other), { statusCode: 404 });
   } finally { await f.cleanup(); }
 });
