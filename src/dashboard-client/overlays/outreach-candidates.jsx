@@ -1,0 +1,114 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Check, Link, Plus, X } from 'lucide-react';
+import { Select } from '../components/select.jsx';
+import { Editor, EditorFooter, Field, request, useSubmit } from './outreach-controls.jsx';
+
+const candidateStyles = `
+.outreach-staged { display:grid; gap:10px; flex-shrink:0; }
+.outreach-staged-list { display:grid; gap:8px; max-height:32vh; overflow:auto; }
+.outreach-candidate-card { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+.outreach-candidate-card p { margin:5px 0 0; }
+.outreach-candidate-detail { display:grid; gap:16px; }
+.outreach-candidate-detail h3,.outreach-context h3 { margin:0; font-size:13px; }
+.outreach-candidate-match { display:grid; gap:6px; padding:12px; border:1px solid var(--line); border-radius:8px; }
+.outreach-context { display:grid; gap:10px; border-top:1px solid var(--line); padding-top:14px; }
+.outreach-context-source { display:grid; gap:5px; }
+.outreach-context-source p { margin:0; font-size:12px; white-space:pre-wrap; }
+`;
+const statusLabel = value => ({ pending: 'Needs review', approved: 'Approved · awaiting page', rejected: 'Rejected', linked: 'Linked to Brain' }[value] || value);
+
+export function StagedCandidates({ type, data, onUpdated, onOpenPage, onOpenSidecar, sidecarPreview, sidecarContainer }) {
+  const [creating, setCreating] = useState(false);
+  const [note, setNote] = useState('');
+  const [dismissal, setDismissal] = useState('');
+  const [pageSlug, setPageSlug] = useState('');
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const opener = useRef(null);
+  const [error, setError] = useState('');
+  const selectedId = sidecarPreview?.kind === 'outreach-candidate' ? sidecarPreview.candidateId : null;
+  const candidate = (data?.candidates || []).find(item => item.id === selectedId && item.kind === type);
+  const candidates = (data?.candidates || []).filter(item => item.kind === type && !['linked', 'rejected'].includes(item.status));
+  useEffect(() => { setNote(''); setDismissal(''); setPageSlug(''); setError(''); if (selectedId) document.querySelector('.sidecar-close-button')?.focus(); }, [selectedId]);
+  async function resolve(decision, slug) {
+    if (saving.current || !candidate || !note.trim()) return;
+    saving.current = true; setBusy(true); setError('');
+    try {
+      onUpdated(await request('/candidates/resolve', { id: candidate.id, expected_revision: candidate.revision, decision, resolution_note: note, ...(slug ? { page_slug: slug } : {}), ...(dismissal.trim() ? { match_dismissal_note: dismissal } : {}) }));
+    } catch (cause) { setError(cause.message); }
+    finally { saving.current = false; setBusy(false); }
+  }
+  function open(candidate, event) {
+    opener.current = event.currentTarget;
+    onOpenSidecar({ status: 'overlay', kind: 'outreach-candidate', candidateId: candidate.id, title: candidate.name });
+  }
+  return <section className="outreach-staged" aria-label="Staged discoveries"><style>{candidateStyles}</style>
+    <div className="outreach-card-heading"><span className="meta">{candidates.length ? `${candidates.length} staged discoveries` : 'Discoveries'}</span><button type="button" className="graph-button" onClick={event => { opener.current = event.currentTarget; setCreating(true); }}><Plus size={14} />Stage {type === 'people' ? 'person' : 'organization'}</button></div>
+    {candidates.length ? <div className="outreach-staged-list">{candidates.map(item => <article className="outreach-candidate-card" key={item.id}><div><button type="button" className="outreach-person-link" onClick={event => open(item, event)}>{item.name}</button><p className="meta">{[item.role, item.organization_name, item.location].filter(Boolean).join(' · ')}</p></div><span className="outreach-status">{statusLabel(item.status)}</span></article>)}</div> : null}
+    {creating ? <CandidateEditor type={type} audiences={data?.audiences || []} onClose={() => setCreating(false)} opener={opener} onSaved={next => { onUpdated(next); setCreating(false); }} /> : null}
+    {candidate && sidecarContainer ? createPortal(<div className="outreach-candidate-detail">
+      <span className="outreach-status">{statusLabel(candidate.status)}</span>
+      <p className="outreach-description">{[candidate.role, candidate.organization_name, candidate.location].filter(Boolean).join(' · ')}</p>
+      <p className="outreach-fit">{candidate.fit_reason}</p>
+      {candidate.source_url ? <a className="outreach-text-button" href={candidate.source_url} target="_blank" rel="noopener noreferrer">Research source</a> : null}
+      {candidate.contact_channels?.length ? <div className="outreach-contact-channels">{candidate.contact_channels.map(contact => <a key={contact.url || contact.value} href={contact.url || contact.value} target="_blank" rel="noopener noreferrer">{contact.label || contact.channel}</a>)}</div> : <p className="meta">Personal contact route needs research.</p>}
+      <h3>Possible Brain matches</h3>
+      {candidate.matches?.length ? candidate.matches.map(match => <div className="outreach-candidate-match" key={match.page_slug}><button type="button" className="outreach-person-link" onClick={() => onOpenPage?.(match.page_slug)}>{match.title}</button><span className="meta">{match.reasons?.join(' · ')}</span>{match.summary ? <p className="outreach-description">{match.summary}</p> : null}<BrainContext page_slug={match.page_slug} onOpenPage={onOpenPage} /><button type="button" className="graph-button" disabled={busy || !note.trim()} onClick={() => resolve('link', match.page_slug)}><Link size={14} />Link this page</button></div>) : <p className="meta">No suggested match. Review Brain identity and history before approving a new page.</p>}
+      {candidate.status === 'linked' ? <button type="button" className="outreach-person-link" onClick={() => onOpenPage?.(candidate.page_slug)}>Open linked Brain page</button> : <>
+        <Field label="Review evidence and decision"><textarea rows={3} required maxLength={8000} disabled={busy} value={note} onChange={event => setNote(event.target.value)} /></Field>
+        {candidate.matches?.length ? <Field label="Why the suggested matches are different entities"><textarea rows={2} maxLength={8000} disabled={busy} value={dismissal} onChange={event => setDismissal(event.target.value)} /></Field> : null}
+        {candidate.status === 'approved' ? <p className="meta">Approved for canonical filing. Create the sourced Brain page, then link its path here. Approval does not send outreach.</p> : null}
+        <Field label="Existing or newly filed Brain page"><input placeholder={`${type}/page-name`} value={pageSlug} disabled={busy} onChange={event => setPageSlug(event.target.value)} /></Field>
+        <div className="outreach-template-actions"><button type="button" className="graph-button" disabled={busy || !note.trim() || !pageSlug.trim()} onClick={() => resolve('link', pageSlug)}><Link size={14} />Link page</button>
+          {candidate.status === 'pending' ? <><button type="button" className="graph-button" disabled={busy || !note.trim()} onClick={() => resolve('reject')}><X size={14} />Reject</button><button type="button" className="graph-button primary" disabled={busy || !note.trim() || Boolean(candidate.matches?.length && !dismissal.trim())} onClick={() => resolve('approve_new')}><Check size={14} />Approve new entity</button></> : null}</div>
+      </>}
+      {error ? <p className="outreach-inline-error" role="alert">{error}</p> : null}
+    </div>, sidecarContainer) : null}
+  </section>;
+}
+
+function CandidateEditor({ type, audiences, onClose, onSaved, opener }) {
+  const [values, setValues] = useState({ name: '', role: '', organization_name: '', location: '', audience_id: audiences[0]?.id || '', source_url: '', fit_reason: '', channel: 'linkedin', contact: '' });
+  const { saving, savingRef, submit, error } = useSubmit(onSaved);
+  const change = (field, value) => setValues(current => ({ ...current, [field]: value }));
+  return <Editor title={`Stage ${type === 'people' ? 'person' : 'organization'}`} description="Keep research pending while checking identity and existing Brain context." saving={saving} savingRef={savingRef} onClose={onClose} opener={opener}><form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); const { contact, channel, ...payload } = values; submit('/candidates', { ...payload, kind: type, ...(contact.trim() ? { contact_channels: [{ channel, value: contact.trim() }] } : {}) }); }}>
+    <Field label="Name"><input required maxLength={300} disabled={saving} value={values.name} onChange={event => change('name', event.target.value)} /></Field>
+    <Field label="Audience"><Select aria-label="Candidate audience" value={values.audience_id} disabled={saving} onValueChange={value => change('audience_id', value)} options={audiences.map(item => ({ value: item.id, label: item.name }))} /></Field>
+    {type === 'people' ? <><Field label="Role"><input disabled={saving} value={values.role} onChange={event => change('role', event.target.value)} /></Field><Field label="Organization"><input disabled={saving} value={values.organization_name} onChange={event => change('organization_name', event.target.value)} /></Field></> : null}
+    <Field label="Location"><input disabled={saving} value={values.location} onChange={event => change('location', event.target.value)} /></Field>
+    <Field label="Research source"><input required type="url" disabled={saving} value={values.source_url} onChange={event => change('source_url', event.target.value)} /></Field>
+    <Field label="Why they fit"><textarea required rows={3} disabled={saving} maxLength={8000} value={values.fit_reason} onChange={event => change('fit_reason', event.target.value)} /></Field>
+    {type === 'people' ? <><Field label="Personal contact channel"><Select aria-label="Personal contact channel" value={values.channel} disabled={saving} onValueChange={value => change('channel', value)} options={[{ value: 'linkedin', label: 'LinkedIn' }, { value: 'x', label: 'X' }, { value: 'email', label: 'Email' }]} /></Field><Field label="Profile URL or published email"><input disabled={saving} value={values.contact} onChange={event => change('contact', event.target.value)} /></Field></> : null}
+    <EditorFooter saving={saving} error={error} disabled={!values.audience_id} label="Stage discovery" />
+  </form></Editor>;
+}
+
+export function BrainContext({ page_slug, onOpenPage }) {
+  const [context, setContext] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    setContext(null); setError('');
+    if (!page_slug) return;
+    request(`/context?page_slug=${encodeURIComponent(page_slug)}`).then(next => { if (!cancelled) setContext(next); }).catch(cause => { if (!cancelled) setError(cause.message); });
+    return () => { cancelled = true; };
+  }, [page_slug]);
+  if (!page_slug) return null;
+  return <section className="outreach-context" aria-label="Brain relationship context"><style>{candidateStyles}</style><h3>Brain relationship context</h3>
+    {error ? <p className="outreach-inline-error" role="alert">{error}</p> : !context ? <div className="outreach-loading" aria-label="Loading relationship context"><div /></div> : <ContextContent context={context} onOpenPage={onOpenPage} />}
+  </section>;
+}
+
+function ContextContent({ context, onOpenPage }) {
+  const sources = context.sources || context.evidence || [];
+  const history = context.outreach?.messages || context.messages || context.outreach_messages || context.previous_messages || [];
+  return <>
+    <p className="meta">{context.relationship_classification === 'context_found' || context.classification === 'context_found' ? 'Related Brain context found. Review evidence before deciding how to contact them.' : 'Relationship not established. A Brain page alone does not mean prior contact.'}</p>
+    {sources.map((source, index) => <article className="outreach-context-source" key={source.page_slug || source.slug || index}><button type="button" className="outreach-text-button" onClick={() => onOpenPage?.(source.page_slug || source.slug)}>{source.title || source.page_slug || source.slug || 'Source'}</button><p>{source.excerpt || source.text || source.summary}</p>{source.timeline_excerpt ? <p>{source.timeline_excerpt}</p> : null}</article>)}
+    {history.length ? <><h3>Previous outreach</h3>{history.map((message, index) => <div className="outreach-context-source" key={message.id || index}><span className="meta">{message.channel} · {message.status} · {message.sent_at || message.created_at}</span><p>{message.message || message.excerpt}</p></div>)}</> : <p className="meta">No prior outreach recorded here. Other channels may still need checking.</p>}
+    {context.warnings?.map((warning, index) => <p className="meta" key={index}>{warning}</p>)}
+    {context.as_of ? <span className="meta">Checked {new Date(context.as_of).toLocaleString()}</span> : null}
+    {context.coverage ? <p className="meta">{typeof context.coverage === 'string' ? context.coverage : context.coverage.note || 'Context is bounded to linked Brain records and this Outreach owner.'}</p> : null}
+  </>;
+}
