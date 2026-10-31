@@ -37,7 +37,8 @@ export const outreachStyles = `
 .outreach-audience-card { position:relative; padding:14px 16px; display:grid; gap:6px; }
 .outreach-audience-card:hover,.outreach-audience-card.selected { background:var(--surface); }
 .outreach-audience-title-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-.outreach-audience-open { font-size:15px; font-weight:600; }
+.outreach-audience-card-meta { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-left:auto; flex-shrink:0; }
+.outreach-audience-open { min-width:0; font-size:15px; font-weight:600; }
 .outreach-audience-open::after { content:""; position:absolute; inset:0; }
 .outreach-audience-star { position:relative; z-index:1; flex-shrink:0; width:24px; height:24px; padding:4px; color:var(--muted); }
 .outreach-audience-star[aria-pressed="true"] { color:var(--ink); }
