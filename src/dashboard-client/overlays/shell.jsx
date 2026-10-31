@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { ComprehensionPanel } from './comprehension.jsx';
 import { DealsPanel } from './deals.jsx';
 import { KeepInTouchPanel } from './keep-in-touch.jsx';
+import { OutreachPanel } from './outreach.jsx';
 import { OVERLAYS, overlayById } from './registry.js';
 import { dashboardNavigationHref } from '../navigation.js';
 
@@ -193,6 +194,7 @@ function OverlayLauncher({ brainName, basePath, actionError, onOpen }) {
 
 function OverlayOutlet({ activeView, enabledOverlays, onOpenPage }) {
   if (!enabledOverlays.includes(activeView)) return null;
+  if (activeView === 'outreach') return <OutreachPanel onOpenPage={onOpenPage} />;
   if (activeView === 'deals') return <DealsPanel onOpenPage={onOpenPage} />;
   if (activeView === 'keep-in-touch') return <KeepInTouchPanel onOpenPerson={onOpenPage} />;
   if (activeView === 'comprehension') return <ComprehensionPanel onOpenPage={onOpenPage} />;

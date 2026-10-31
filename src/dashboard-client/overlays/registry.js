@@ -1,5 +1,11 @@
 export const OVERLAYS = [
   {
+    id: 'outreach',
+    label: 'Outreach',
+    description: 'Define audiences and review prospective connections.',
+    shortcut: 'O',
+  },
+  {
     id: 'deals',
     label: 'Deals',
     description: 'Our deals and opportunities from our network.',

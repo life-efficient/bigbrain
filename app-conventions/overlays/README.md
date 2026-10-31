@@ -39,6 +39,34 @@ skill, and dashboard experience.
 5. Add a boundary test proving the platform dashboard does not import the
    panel, own its storage, or add its label to primary navigation.
 
+## Outreach
+
+Outreach lives at `/overlays/outreach`, with Audiences and Review queue views.
+Keep its panel, styles, HTTP adapter and domain logic in the overlay directories.
+Audience definitions and prospect review decisions use the existing overlay
+store, scoped to the current Brain and member (or local owner). Reading the
+overlay must never create records. Seed audiences only through an explicit write
+for the selected Brain, never through hardcoded personal defaults in the app.
+
+Audiences hold a name, description, inclusion and exclusion criteria, a reason
+to connect, channel and active/paused state. LinkedIn is the initial channel.
+Pausing stops new prospect additions while retaining existing review history.
+Schedules, discovery execution, message drafting and sending are separate future
+capabilities; do not display controls that suggest they already run.
+
+Prospects reference canonical people pages, with audience membership, fit
+evidence, source link, discovery date and a pending/qualified/rejected decision.
+One person can match several audiences. Deduplicate each audience/person pair
+and retain a single canonical person identity. Qualification is a fit decision,
+not permission to contact someone and not evidence of a sent message.
+Reviewers can reopen a decision and save a review note. Show unavailable people
+explicitly rather than removing their queue history or qualifying stale records.
+
+Writes reject stale revisions. Failed forms preserve their drafts; refresh the
+record before retrying a conflicting edit. Use shared accessible dropdown and
+dialog primitives. Test persistence, member isolation, duplicate additions,
+concurrent reviews and rendered keyboard interactions with synthetic people.
+
 ## Deals
 
 The Deals overlay is available at `/overlays/deals` and has two views:

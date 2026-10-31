@@ -56,6 +56,7 @@ import {
 import { getRelatedLinkHistory } from './link-history.js';
 import { buildDealsPayload, buildDealIntroductionsPayload, updateDealDetails, updateDealAsks, updateDealStage, updateDealStatus, updateIntroductionArrangement, updateIntroductionStage } from './overlays/deals.js';
 import { buildDealsPdf } from './overlays/deals-pdf.js';
+import { handleOutreachRequest } from './overlays/outreach-http.js';
 import {
   normalizePageVisibility,
   normalizeRawPath,
@@ -330,6 +331,9 @@ export async function createDashboardRequestHandler(config, {
         return json(res, await buildHealthPayload(config, { dashboardSurface: resolvedDashboardSurface }));
       }
       if (requestUrl.pathname === '/api/analytics') return json(res, await buildAnalyticsPayload(config, db));
+      if (requestUrl.pathname === '/api/overlays/outreach' || requestUrl.pathname.startsWith('/api/overlays/outreach/')) {
+        return json(res, await handleOutreachRequest(config, db, req, requestUrl, { actor, readJsonRequest }), { noStore: true });
+      }
       if (requestUrl.pathname === '/api/overlays/deals/export.pdf') {
         if (!['GET', 'POST'].includes(req.method)) throw Object.assign(new Error('Deal exports require GET or POST.'), { statusCode: 405 });
         const input = req.method === 'POST' ? await readJsonRequest(req) : null;

@@ -14,17 +14,17 @@ import {
 } from '../../src/bigbrain/overlays/outreach.js';
 
 const audienceInput = {
-  id: 'middle-eastern-real-estate-investors',
-  name: 'Middle Eastern real estate investors',
-  description: 'Decision makers investing in real estate across the Middle East.',
+  id: 'example-investors',
+  name: 'Example investors',
+  description: 'Investment decision makers at example firms.',
   inclusion_criteria: 'Principal investors and investment decision makers.',
   exclusion_criteria: 'Brokers without an investment mandate.',
-  relevance: 'Explore shared real estate investment interests.',
+  relevance: 'Explore shared investment interests.',
 };
 const prospectInput = {
   audience_id: audienceInput.id,
   page_slug: 'people/alice',
-  fit_reason: 'Investment director with a documented regional property mandate.',
+  fit_reason: 'Investment director with a documented investment mandate.',
   source_url: 'https://example.com/alice',
 };
 
