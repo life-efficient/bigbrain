@@ -3,6 +3,8 @@ import { Check, ExternalLink, FileText, Pause, Pencil, Play, Plus, Search, X } f
 import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, Field, useSubmit, request, safeUrl } from './outreach-controls.jsx';
 
+import { AnnotatedText, ApplicableFeedback } from './outreach-feedback.jsx';
+
 const CHANNELS = [{ value: 'linkedin', label: 'LinkedIn' }, { value: 'x', label: 'X' }, { value: 'email', label: 'Email' }];
 const RESPONSE_LABELS = { unchecked: 'Unchecked', no_reply: 'No reply', replied: 'Replied' };
 export const channelLabel = channel => CHANNELS.find(item => item.value === channel)?.label || channel;
@@ -27,7 +29,7 @@ export function AudienceTemplates({ audience, templates, stats, onEdit, onCreate
       if (!versions.some(stat => stat.template_revision === template.revision)) versions.unshift({ template_revision: template.revision, sent: 0, replied: 0, reviewed: 0, unchecked: 0, reply_rate: null });
       return <details className="outreach-template" key={template.id}>
         <summary><span><strong>{template.name}</strong><span className="meta">{channelLabel(template.channel)} · v{template.revision}</span></span><span className={`outreach-status ${template.status}`}>{template.status === 'paused' ? 'Paused' : 'Active'}</span></summary>
-        <div className="outreach-template-content"><p className="outreach-exact-message">{template.body}</p>
+        <div className="outreach-template-content"><AnnotatedText type="template" record={template} field="body" text={template.body} label={`Template: ${template.name}`} className="outreach-exact-message" />
           <div className="outreach-template-actions"><button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => onEdit(template)}><Pencil size={14} />Edit template</button><button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => toggle(template)}>{template.status === 'paused' ? <Play size={14} /> : <Pause size={14} />}{template.status === 'paused' ? 'Resume' : 'Pause'}</button></div>
           <div className="outreach-stats-wrap"><table className="outreach-template-stats"><caption>Results by version</caption><thead><tr><th>Version</th><th>Sent</th><th>Replies</th><th>Reviewed</th><th>Unchecked</th><th>Reply rate</th></tr></thead><tbody>{versions.map(stat => <tr key={stat.template_revision}><td>v{stat.template_revision}</td><td>{stat.sent}</td><td>{stat.replied}</td><td>{stat.reviewed}</td><td>{stat.unchecked}</td><td>{stat.reply_rate == null ? 'N/A' : `${Math.round(stat.reply_rate * 100)}%`}</td></tr>)}</tbody></table></div>
           <p className="outreach-stats-note">Reply rate is replies ÷ reviewed messages. Unchecked and unavailable checks are excluded.</p>
@@ -37,14 +39,18 @@ export function AudienceTemplates({ audience, templates, stats, onEdit, onCreate
   </section>;
 }
 
-export function TemplateEditor({ audience, record, onClose, onSaved, onReloaded, opener }) {
+export function TemplateEditor({ audience, audiences = [], templates = [], record, onClose, onSaved, onReloaded, opener }) {
   const createId = useRef(crypto.randomUUID());
+  const [sourceAudience, setSourceAudience] = useState('none');
+  const [sourceTemplate, setSourceTemplate] = useState('none');
   const [values, setValues] = useState(() => record || { name: '', body: '', channel: 'linkedin', status: 'active' });
   const { saving, error, submit, savingRef, conflict, reloadLatest, notice } = useSubmit(onSaved);
   const change = (key, value) => setValues(current => ({ ...current, [key]: value }));
   const reload = () => reloadLatest('templates', record.id, setValues, onReloaded);
   return <Editor title={record ? 'Edit template' : 'New template'} description={audience.name} onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
     <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); submit(record ? '/templates/update' : '/templates', { name: values.name, body: values.body, channel: values.channel, status: values.status, ...(record ? { id: record.id, expected_revision: values.revision } : { id: createId.current, audience_id: audience.id }) }); }}>
+      {!record ? <div className="outreach-template-reuse"><Field label="Copy from audience"><Select aria-label="Copy from audience" value={sourceAudience} disabled={saving} onValueChange={value => { setSourceAudience(value); setSourceTemplate('none'); }} options={[{ value: 'none', label: 'Start from scratch' }, ...audiences.filter(item => item.id !== audience.id && templates.some(template => template.audience_id === item.id)).map(item => ({ value: item.id, label: item.name }))]} /></Field>{sourceAudience !== 'none' ? <><Field label="Existing template"><Select aria-label="Existing template" value={sourceTemplate} disabled={saving} onValueChange={setSourceTemplate} options={[{ value: 'none', label: 'Choose a template' }, ...templates.filter(item => item.audience_id === sourceAudience).map(item => ({ value: item.id, label: `${item.name} · ${channelLabel(item.channel)}` }))]} /></Field><button type="button" className="graph-button" disabled={saving || sourceTemplate === 'none'} onClick={() => { const source = templates.find(item => item.id === sourceTemplate); if (source) setValues(current => ({ ...current, name: source.name, body: source.body, channel: source.channel })); }}>Copy into this template</button><p className="meta">Creates an independent copy you can adapt for this audience.</p></> : null}</div> : null}
+      <ApplicableFeedback defaultOpen items={record?.applicable_feedback || audience.applicable_feedback || []} />
       <Field label="Template name"><input required maxLength={160} value={values.name} disabled={saving} onChange={event => change('name', event.target.value)} /></Field>
       <Field label="Channel"><Select aria-label="Template channel" value={values.channel} onValueChange={value => change('channel', value)} disabled={saving} options={CHANNELS} /></Field>
       <Field label="Message"><textarea required rows={8} maxLength={16000} value={values.body} disabled={saving} onChange={event => change('body', event.target.value)} /></Field>
@@ -64,6 +70,7 @@ export function PrepareMessageEditor({ prospect, templates, messages, onClose, o
   const existing = messages.filter(message => message.page_slug === prospect.page_slug && message.channel === channel && ['draft', 'sent'].includes(message.status));
   return <Editor title="Prepare message" description={prospect.person?.title || prospect.page_slug} saving={saving} savingRef={savingRef} onClose={onClose} opener={opener}>
     <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); setAttempted(true); submit('/messages/sample', { id: sampleId.current, prospect_id: prospect.id, channel }); }}>
+      <ApplicableFeedback defaultOpen items={prospect.applicable_feedback || []} />
       <Field label="Channel"><Select aria-label="Message channel" value={channel} onValueChange={setChannel} options={CHANNELS} disabled={saving || attempted} /></Field>
       <p className="meta">{matching.length ? `${matching.length} active ${matching.length === 1 ? 'template' : 'templates'} available. One will be sampled for this draft.` : 'Add an active template for this channel before preparing a message.'}</p>
       {existing.length ? <div className="outreach-conflict"><p>{existing.some(message => message.status === 'sent') ? 'A message has already been recorded for this person on this channel.' : 'A draft already exists for this person on this channel.'}</p><button type="button" className="graph-button" onClick={onActivity}>View activity</button></div> : null}
@@ -93,7 +100,8 @@ export function OutreachActivity({ messages, audiences, onOpenPage, onRecordSent
       return <article className="outreach-message-card" key={message.id}>
         <div className="outreach-card-heading"><div className="outreach-message-person"><button type="button" className="outreach-person-link" disabled={!message.person} onClick={() => onOpenPage?.(message.page_slug)}>{message.person?.title || message.page_slug}</button><span className="meta">{message.audience_name}</span></div><span className={`outreach-status ${message.response_status === 'replied' ? 'qualified' : ''}`}>{message.status === 'sent' ? RESPONSE_LABELS[message.response_status] || 'Unchecked' : message.status === 'cancelled' ? 'Cancelled' : 'Draft'}</span></div>
         <div className="outreach-prospect-meta"><span>{channelLabel(message.channel)}</span><span>{message.template_name} · v{message.template_revision}</span><span>{message.status === 'sent' ? `Sent ${formatTimestamp(message.sent_at)}` : `Prepared ${formatTimestamp(message.created_at)}`}</span></div>
-        <p className="outreach-exact-message">{message.message || message.template_body}</p>
+        <AnnotatedText type="message" record={message} field="message" text={message.message || message.template_body} label={`Message: ${message.person?.title || message.page_slug}`} className="outreach-exact-message" />
+        <ApplicableFeedback items={message.applicable_feedback || message.feedback_context || []} />
         {message.status === 'sent' ? <div className="outreach-message-evidence"><div className="outreach-prospect-meta"><MessageLink value={message.recipient_url} label="Recipient" /><MessageLink value={message.thread_url} label="Conversation" />{message.last_checked_at ? <span>Last checked {formatTimestamp(message.last_checked_at)}</span> : null}</div>{lastReview?.outcome === 'unavailable' ? <p className="meta">Last check unavailable{lastReview.notes ? `: ${lastReview.notes}` : ''}</p> : null}</div> : null}
         <details className="outreach-review-history outreach-message-details"><summary>Message details</summary><div>{message.send_evidence ? <><h4>Send evidence</h4><p className="outreach-exact-message">{message.send_evidence}</p></> : null}<h4>Original template · {message.template_name} v{message.template_revision}</h4><p className="outreach-exact-message">{message.template_body}</p></div></details>
         {message.reviews?.length ? <details className="outreach-review-history"><summary>Response history · {message.reviews.length}</summary>{[...message.reviews].reverse().map((review, index) => <div key={review.id || `${review.checked_at}-${index}`}><div className="outreach-card-heading"><strong>{review.outcome === 'unavailable' ? 'Unavailable' : RESPONSE_LABELS[review.outcome] || review.outcome}</strong><span className="meta">{formatTimestamp(review.checked_at)}</span></div>{review.response_text ? <p className="outreach-exact-message">{review.response_text}</p> : null}{review.response_at ? <span className="meta">Replied {formatTimestamp(review.response_at)}</span> : null}{review.notes ? <p className="meta">{review.notes}</p> : null}<MessageLink value={review.evidence_url} label="Review evidence" /></div>)}</details> : null}
@@ -118,6 +126,7 @@ export function SentMessageEditor({ record, onClose, onSaved, onReloaded, opener
     <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); submit('/messages/sent', { id: current.id, expected_revision: current.revision, ...values, sent_at: toIso(values.sent_at) }); }}>
       <p className="meta">{current.person?.title || current.page_slug} · {channelLabel(current.channel)} · {current.template_name} v{current.template_revision}</p>
       {current.status !== 'draft' ? <p className="outreach-inline-error">This message is already {current.status}.</p> : null}
+      <ApplicableFeedback defaultOpen items={current.applicable_feedback || current.feedback_context || []} />
       <Field label="Exact message sent"><textarea required rows={7} maxLength={16000} value={values.message} disabled={saving} onChange={event => change('message', event.target.value)} /></Field>
       <Field label={current.channel === 'email' ? 'Recipient email' : 'Recipient profile URL'}><input required type={current.channel === 'email' ? 'email' : 'url'} maxLength={2048} value={values.recipient_url} disabled={saving} onChange={event => change('recipient_url', event.target.value)} /></Field>
       <Field label="Conversation URL (optional)"><input type="url" maxLength={2048} value={values.thread_url} disabled={saving} onChange={event => change('thread_url', event.target.value)} /></Field>
