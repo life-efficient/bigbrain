@@ -8,8 +8,10 @@ import { openDatabase } from '../../src/bigbrain/db.js';
 import { syncBrain } from '../../src/bigbrain/sync.js';
 import {
   buildOutreachPayload, createOutreachAudience, updateOutreachAudience, addOutreachProspect, reviewOutreachProspect,
-  createOutreachTemplate, updateOutreachTemplate, sampleOutreachMessage, recordOutreachSent, reviewOutreachResponse, cancelOutreachMessage,
+  createOutreachTemplate, updateOutreachTemplate, sampleOutreachMessage, approveOutreachMessage, recordOutreachSent, reviewOutreachResponse, cancelOutreachMessage,
 } from '../../src/bigbrain/overlays/outreach.js';
+
+import { handleOutreachRequest } from '../../src/bigbrain/overlays/outreach-http.js';
 
 const now = '2026-10-31T12:00:00Z';
 const options = { now };
@@ -198,4 +200,46 @@ test('Message mutations validate evidence, dates, qualified prospects and owner 
   await assert.rejects(() => recordOutreachSent(db, { id: emailTwo.id, expected_revision: 1, ...sentInput, recipient_url: 'https://example.com' }, options), { statusCode: 400 });
   await createOutreachAudience(db, { ...audience, id: 'another-audience' }, options);
   await assert.rejects(() => updateOutreachTemplate(db, { id: template.id, expected_revision: 1, audience_id: 'another-audience' }, options), { statusCode: 400 });
+});
+
+
+test('Draft approval persists independently of sending and enforces owner, revision and lifecycle guards', async t => {
+  const { db, config, prospects } = await setup(t);
+  const row = await draft(db, prospects);
+  assert.equal(row.approval_status, 'pending');
+  await assert.rejects(() => approveOutreachMessage(db, { id: row.id, expected_revision: row.revision }, { ...options, actor: { email: 'other@example.com' } }), { statusCode: 404 });
+  await assert.rejects(() => approveOutreachMessage(db, { id: row.id, expected_revision: 100 }, options), { statusCode: 409 });
+  const approved = await approveOutreachMessage(db, { id: row.id, expected_revision: row.revision }, options);
+  assert.equal(approved.approval_status, 'approved');
+  assert.equal(approved.approved_at, new Date(now).toISOString());
+  assert.equal(approved.status, 'draft');
+  assert.equal(approved.sent_at, null);
+  assert.equal(approved.message, row.message);
+  assert.equal(approved.revision, row.revision + 1);
+  const reopened = await openDatabase(config);
+  try {
+    const payload = await buildOutreachPayload(config, reopened);
+    assert.equal(payload.messages.find(message => message.id === row.id).approval_status, 'approved');
+    assert.equal(payload.template_stats.reduce((total, stats) => total + stats.sent, 0), 0);
+  } finally { reopened.raw.close(); }
+  await assert.rejects(() => approveOutreachMessage(db, { id: row.id, expected_revision: row.revision }, options), { statusCode: 409 });
+  assert.deepEqual(await approveOutreachMessage(db, { id: row.id, expected_revision: approved.revision }, options), approved);
+  const sent = await recordOutreachSent(db, { id: row.id, expected_revision: approved.revision, ...sentInput }, options);
+  await assert.rejects(() => approveOutreachMessage(db, { id: row.id, expected_revision: sent.revision }, options), { statusCode: 409 });
+  const cancelledDraft = await draft(db, prospects, 'bob');
+  const cancelled = await cancelOutreachMessage(db, { id: cancelledDraft.id, expected_revision: cancelledDraft.revision }, options);
+  await assert.rejects(() => approveOutreachMessage(db, { id: cancelled.id, expected_revision: cancelled.revision }, options), { statusCode: 409 });
+});
+
+
+test('Draft approval HTTP requires POST and returns the updated message payload', async t => {
+  const { db, config, prospects } = await setup(t);
+  const row = await draft(db, prospects);
+  const url = new URL('http://localhost/api/overlays/outreach/messages/approve');
+  await assert.rejects(() => handleOutreachRequest(config, db, { method: 'GET' }, url), { statusCode: 405 });
+  const payload = await handleOutreachRequest(config, db, { method: 'POST' }, url, { readJsonRequest: async () => ({ id: row.id, expected_revision: row.revision }) });
+  const approved = payload.messages.find(message => message.id === row.id);
+  assert.equal(approved.approval_status, 'approved');
+  assert.equal(approved.status, 'draft');
+  assert.equal(approved.sent_at, null);
 });

@@ -456,6 +456,8 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
       message: template.data.body,
       feedback_context: feedback,
       status: 'draft',
+      approval_status: 'pending',
+      approved_at: null,
       revision: 1,
       recipient_url: '',
       thread_url: '',
@@ -464,6 +466,23 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
       response_status: 'unchecked',
       last_checked_at: null,
       reviews: [],
+    }, now);
+  });
+}
+
+export async function approveOutreachMessage(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  return mutate(db, owner, async (tx) => {
+    const existing = await requireRecord(tx, owner, 'message', id);
+    checkRevision(existing, input?.expected_revision);
+    if (existing.data.status !== 'draft') throw problem('Only a draft can be approved.', 409);
+    if (existing.data.approval_status === 'approved') return response(existing);
+    return save(tx, owner, 'message', id, {
+      ...existing.data,
+      approval_status: 'approved',
+      approved_at: timestamp(now),
+      revision: existing.data.revision + 1,
     }, now);
   });
 }
