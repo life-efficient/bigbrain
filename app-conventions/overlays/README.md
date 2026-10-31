@@ -45,6 +45,8 @@ Outreach lives at `/overlays/outreach`, with Audiences, Review queue and Activit
 Display audiences as a single-column list of full-width cards at every viewport size.
 Cards start collapsed, showing only name, description and prospect count. Clicking
 the card or activating it with the keyboard reveals criteria and management actions.
+The workspace containing the list and feedback panel must fill the available
+height and allow scrolling, including when cards expand beyond the viewport.
 Keep its panel, styles, HTTP adapter and domain logic in the overlay directories.
 Audience definitions and prospect review decisions use the existing overlay
 store, scoped to the current Brain and member (or local owner). Reading the

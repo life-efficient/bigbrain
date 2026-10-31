@@ -121,7 +121,7 @@ export const outreachStyles = `
 .outreach-review-history strong { font-size:12px; font-weight:500; }
 .outreach-review-history p { margin:0; }
 .outreach-message-details h4 { font-size:11px; font-weight:500; color:var(--muted); margin:0; }
-.outreach-workspace { width:100%; display:grid; grid-template-columns:minmax(0,1fr); gap:24px; align-items:start; }
+.outreach-workspace { width:100%; flex:1; min-height:0; overflow:auto; display:grid; grid-template-columns:minmax(0,1fr); gap:24px; align-items:start; }
 .outreach-workspace.has-feedback { grid-template-columns:minmax(0,1fr) 310px; }
 .outreach-workspace-main { min-width:0; }
 .outreach-feedback-panel { position:sticky; top:20px; max-height:calc(100dvh - 100px); overflow:auto; padding:18px; background:var(--card); border:1px solid var(--line); border-radius:10px; display:grid; gap:18px; }
