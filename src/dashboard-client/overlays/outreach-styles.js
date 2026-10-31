@@ -20,8 +20,11 @@ export const outreachStyles = `
 .outreach-entity-footer { display:flex; flex-wrap:wrap; gap:8px 18px; font-size:11px; color:var(--muted); border-top:1px solid var(--line); padding-top:12px; }
 .outreach-section-meta { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .outreach-audiences { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.outreach-audience-row { position:relative; min-width:0; }
+.outreach-star { position:absolute; top:16px; right:14px; color:var(--muted); }
+.outreach-star[aria-pressed="true"] { color:var(--ink); }
 .outreach-audience { background:var(--card); border:1px solid var(--line); border-radius:10px; min-width:0; overflow:hidden; }
-.outreach-audience-summary { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:16px 18px; cursor:pointer; list-style:none; }
+.outreach-audience-summary { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:16px 60px 16px 18px; cursor:pointer; list-style:none; }
 .outreach-audience-summary::-webkit-details-marker { display:none; }
 .outreach-audience-summary:hover,.outreach-audience-summary:focus-visible { background:var(--surface); }
 .outreach-audience-copy { display:grid; gap:4px; min-width:0; }
@@ -159,7 +162,8 @@ export const outreachStyles = `
   .outreach-review-actions { flex-direction:row; justify-content:flex-end; }
   .outreach-filters .shadcn-select-trigger { flex:1; max-width:100%; min-width:140px; }
   .outreach-search { flex-basis:100%; }
-  .outreach-audience-summary { padding:14px; gap:12px; }
+  .outreach-audience-summary { padding:14px 54px 14px 14px; gap:12px; }
+  .outreach-star { top:12px; right:10px; }
   .outreach-audience-details { margin:0 14px; }
   .outreach-modal { padding:20px; }
 }

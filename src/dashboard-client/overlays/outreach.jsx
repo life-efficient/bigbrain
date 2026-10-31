@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ExternalLink, Pause, Pencil, Play, Plus, RotateCcw, Search, Users, X } from 'lucide-react';
+import { Check, ExternalLink, Pause, Pencil, Play, Plus, RotateCcw, Search, Star, Users, X } from 'lucide-react';
 import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, Field, useSubmit, request, safeUrl, formatDate } from './outreach-controls.jsx';
 import { AudienceTemplates, OutreachActivity, TemplateEditor, PrepareMessageEditor, SentMessageEditor, ResponseEditor, CancelDraftEditor, channelLabel } from './outreach-messages.jsx';
@@ -54,6 +54,15 @@ export function OutreachPanel({ onOpenPage }) {
     finally { busyRef.current = false; setBusy(''); }
   }
 
+  async function toggleStar(audience) {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(audience.id); setError('');
+    try {
+      refreshed(await request('/audiences/update', { id: audience.id, expected_revision: audience.revision, starred: !audience.starred }));
+    } catch (cause) { setError(cause.message); }
+    finally { busyRef.current = false; setBusy(''); }
+  }
+
   const audiences = data?.audiences || [];
   const prospects = data?.prospects || [];
   const filtered = useMemo(() => prospects.filter(prospect => (
@@ -91,7 +100,7 @@ export function OutreachPanel({ onOpenPage }) {
         {audiences.length ? <div className="outreach-audiences">{audiences.map(audience => {
           const matches = prospects.filter(prospect => prospect.audience_id === audience.id);
           const awaiting = matches.filter(prospect => prospect.status === 'pending').length;
-          return <details className="outreach-audience" key={audience.id}>
+          return <div className="outreach-audience-row" key={audience.id}><details className="outreach-audience">
             <summary className="outreach-audience-summary">
               <span className="outreach-audience-copy"><span className="outreach-audience-name">{audience.name}</span><span className="outreach-description">{audience.description}</span></span>
               <span className="outreach-audience-count">{matches.length} {matches.length === 1 ? 'prospect' : 'prospects'}</span>
@@ -105,7 +114,7 @@ export function OutreachPanel({ onOpenPage }) {
                 <button type="button" className="graph-button outreach-icon-button" title={audience.status === 'paused' ? 'Resume audience' : 'Pause audience'} aria-label={`${audience.status === 'paused' ? 'Resume' : 'Pause'} ${audience.name}`} disabled={Boolean(busy)} onClick={() => toggleAudience(audience)}>{audience.status === 'paused' ? <Play size={15} /> : <Pause size={15} />}</button></div>
             </div>
             </div>
-          </details>;
+          </details><button type="button" className="graph-button outreach-icon-button outreach-star" aria-label={`${audience.starred ? 'Unstar' : 'Star'} ${audience.name}`} title={audience.starred ? 'Unstar audience' : 'Star audience'} aria-pressed={Boolean(audience.starred)} disabled={Boolean(busy)} onClick={() => toggleStar(audience)}><Star size={16} fill={audience.starred ? 'currentColor' : 'none'} /></button></div>;
         })}</div> : <EmptyState title="Define your first audience" description="Describe the people you want to connect with and what makes them a good fit." action={<button type="button" className="graph-button" onClick={() => openEditor({ type: 'audience' })}><Plus size={16} />New audience</button>} />}
       </> : null}
     </div> : tab === 'queue' ? <div id="outreach-panel-queue" role="tabpanel" aria-labelledby="outreach-tab-queue" className="outreach-view">

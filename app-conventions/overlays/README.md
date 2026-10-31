@@ -44,6 +44,9 @@ skill, and dashboard experience.
 Outreach lives at `/overlays/outreach`, with Audiences, People, Organizations,
 Review queue and Activity views.
 Display audiences as a single-column list of full-width cards at every viewport size.
+Sort starred audiences first, then by descending prospect count, then alphabetically.
+Keep the saved star toggle visible on collapsed cards as a separate icon button
+that does not expand the card; expose its pressed state and accessible name.
 Cards start collapsed, showing only name, description and prospect count. Clicking
 the card or activating it with the keyboard reveals criteria and management actions.
 Keep the heading, tabs, actions, filters and counts fixed above each list. The
