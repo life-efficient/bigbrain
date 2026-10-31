@@ -84,8 +84,8 @@ export function AnnotatedText({ text = '', type, record, field, label, className
   return <div className="outreach-annotatable"><p ref={element} className={className} onMouseUp={capture} onKeyUp={event => { if (event.key === 'Shift') capture(); }} tabIndex={0} aria-label={label}>{text}</p><div className="outreach-annotation-actions"><button type="button" className="outreach-text-button" disabled={!text} onClick={() => begin(0, text.length)}><MessageSquare size={12} />Add feedback</button>{annotations.length ? <button type="button" className="outreach-text-button" onClick={context.show}>{annotations.length} {annotations.length === 1 ? 'note' : 'notes'}{annotations.some(item => item.source_text !== text) ? ' · earlier text' : ''}</button> : null}</div></div>;
 }
 
-export function ApplicableFeedback({ items = [], defaultOpen = false }) {
+export function ApplicableFeedback({ items = [], defaultOpen = false, label = 'Writing feedback' }) {
   const active = items.filter(item => item.status !== 'resolved');
   if (!active.length) return null;
-  return <details className="outreach-review-history" open={defaultOpen || undefined}><summary>Writing feedback · {active.length}</summary>{active.map(item => <div key={item.id}><blockquote>{item.quote}</blockquote><p className="meta">{item.body}</p></div>)}</details>;
+  return <details className="outreach-review-history" open={defaultOpen || undefined}><summary>{label} · {active.length}</summary>{active.map(item => <div key={item.id}><blockquote>{item.quote}</blockquote><p className="meta">{item.body}</p></div>)}</details>;
 }
