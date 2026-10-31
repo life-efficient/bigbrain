@@ -10,7 +10,7 @@ export const outreachStyles = `
 .outreach-tab-count { font-size:11px; font-variant-numeric:tabular-nums; background:var(--surface); border-radius:5px; padding:2px 5px; min-width:18px; text-align:center; }
 .outreach-view { display:grid; gap:14px; min-width:0; }
 .outreach-section-meta { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
-.outreach-audiences { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr)); gap:16px; align-items:start; }
+.outreach-audiences { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
 .outreach-audience { display:flex; flex-direction:column; gap:14px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; min-width:0; }
 .outreach-card-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .outreach-audience h2,.outreach-prospect h2 { font-size:17px; font-weight:600; line-height:1.4; margin:0; overflow-wrap:anywhere; letter-spacing:-.015em; }
@@ -49,7 +49,7 @@ export const outreachStyles = `
 .outreach-conflict { padding:12px; border:1px solid var(--line); border-radius:7px; background:var(--surface); }
 .outreach-conflict p { margin:0 0 10px; font-size:12px; line-height:1.6; color:var(--muted); }
 .outreach-inline-error { color:var(--danger,#ff9b9b); font-size:12px; line-height:1.6; margin:0; }
-.outreach-loading { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:16px; }
+.outreach-loading { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
 .outreach-loading > div { height:240px; background:var(--surface); border:1px solid var(--line); border-radius:12px; opacity:.65; }
 .outreach-modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:110; }
 .outreach-modal { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:min(560px,calc(100vw - 32px)); max-height:calc(100dvh - 48px); overflow-y:auto; box-sizing:border-box; padding:24px; border:1px solid var(--line); border-radius:14px; background:var(--panel,#181818); color:var(--ink,#ededed); z-index:111; box-shadow:0 24px 80px rgba(0,0,0,.35); }
