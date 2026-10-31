@@ -54,11 +54,13 @@ export const outreachStyles = `
 .outreach-search { display:flex; align-items:center; gap:8px; flex:1 1 200px; color:var(--muted); border:1px solid var(--line); border-radius:7px; padding:0 10px; background:var(--surface); min-width:180px; }
 .outreach-search input { width:100%; min-width:0; background:none; color:var(--ink); border:0; height:36px; font:inherit; font-size:13px; }
 .outreach-prospects { display:grid; gap:12px; }
-.outreach-prospect { display:flex; align-items:center; gap:24px; padding:20px; border:1px solid var(--line); border-radius:11px; background:var(--card); min-width:0; }
+.outreach-prospect { display:block; padding:20px; border:1px solid var(--line); border-radius:11px; background:var(--card); min-width:0; }
 .outreach-prospect-main { flex:1; min-width:0; display:grid; gap:10px; }
 .outreach-prospect-meta { display:flex; align-items:center; flex-wrap:wrap; gap:16px; color:var(--muted); font-size:11px; }
 .outreach-prospect-meta a { display:inline-flex; align-items:center; gap:4px; color:var(--muted); }
-.outreach-review-actions { display:flex; flex-direction:column; gap:8px; min-width:108px; }
+.outreach-prospect-title { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.outreach-prospect-title h2 { min-width:0; }
+.outreach-review-actions { display:flex; align-items:center; gap:5px; flex-shrink:0; }
 .outreach-review-note { margin:0; background:var(--surface); padding:10px 12px; border-radius:6px; font-size:12px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
 .outreach-review-note span { display:block; font-size:10px; margin-bottom:4px; color:var(--muted); }
 .outreach-empty { display:grid; justify-items:center; text-align:center; padding:56px 20px; color:var(--muted); border:1px solid var(--line); border-radius:12px; gap:12px; }
