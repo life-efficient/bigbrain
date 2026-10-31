@@ -9,7 +9,7 @@ export const OUTREACH_ENTITY_SCHEMA = Object.freeze({
   version: 1,
   storage: 'overlay_records',
   owner_scope: 'brain_and_member',
-  entity: { record_type: 'entity', scope_key: 'canonical_page_slug', fields: ['page_slug', 'page_type', 'revision'] },
+  entity: { record_type: 'entity', scope_key: 'canonical_page_slug', fields: ['page_slug', 'page_type', 'status', 'review_note', 'reviewed_at', 'revision'], statuses: ['pending', 'qualified', 'rejected'] },
   affiliation: { record_type: 'affiliation', scope_key: 'person_organization_pair_hash', fields: ['person_slug', 'organization_slug', 'role', 'source_url', 'status', 'history', 'revision'], statuses: ['active', 'ended'] },
 });
 const writes = new WeakMap();
@@ -172,6 +172,26 @@ export async function enrollOutreachEntity(db, input, { actor = null, now = new 
   return mutate(db, owner, tx => enrollEntity(tx, owner, slug, now));
 }
 
+export async function reviewOutreachEntity(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const slug = entitySlug(input?.page_slug);
+  const status = choice(input?.status, ['pending', 'qualified', 'rejected'], 'Review status');
+  const reviewNote = text(input?.review_note, 'Review note');
+  return mutate(db, owner, async tx => {
+    const existing = await requireRecord(tx, owner, 'entity', slug);
+    checkRevision(existing, input?.expected_revision);
+    if (existing.data.page_type !== 'organizations') throw problem('Choose an enrolled organization to review.', 400);
+    if (status === 'qualified' && !isOrganization(await getPageRecord(tx, slug))) {
+      throw problem('The organization page is no longer available.', 409);
+    }
+    return save(tx, owner, 'entity', slug, {
+      ...existing.data, status, review_note: reviewNote,
+      reviewed_at: status === 'pending' ? null : timestamp(now),
+      revision: existing.data.revision + 1,
+    }, now);
+  });
+}
+
 export async function migrateOutreachEntities(db, _input, { actor = null, now = new Date() } = {}) {
   const owner = outreachOwnerKey(actor);
   return mutate(db, owner, async tx => {
@@ -230,7 +250,7 @@ async function enrollEntity(tx, owner, slug, now) {
   if (!isPerson(page) && !isOrganization(page)) throw problem('Choose an existing canonical person or organization page.', 400);
   const existing = await get(tx, owner, 'entity', slug);
   if (existing) return response(existing);
-  return save(tx, owner, 'entity', slug, { page_slug: slug, page_type: page.type, revision: 1 }, now);
+  return save(tx, owner, 'entity', slug, { page_slug: slug, page_type: page.type, ...(isOrganization(page) ? { status: 'pending', review_note: '', reviewed_at: null } : {}), revision: 1 }, now);
 }
 
 function outreachDirectory(pages, entityRecords, prospects, messages, affiliations) {
@@ -258,7 +278,7 @@ function outreachDirectory(pages, entityRecords, prospects, messages, affiliatio
     const links = active.filter(link => link.organization_slug === row.page_slug);
     const people = links.map(link => ({ page_slug: link.person_slug, page: brief(link.person_slug), role: link.role, source_url: link.source_url }));
     const personSlugs = new Set(people.map(person => person.page_slug));
-    return { ...row, page: brief(row.page_slug), people, people_count: people.length,
+    return { ...row, status: row.status || 'pending', review_note: row.review_note || '', reviewed_at: row.reviewed_at || null, page: brief(row.page_slug), people, people_count: people.length,
       prospect_count: prospects.filter(prospect => personSlugs.has(prospect.page_slug)).length,
       message_count: messages.filter(message => personSlugs.has(message.page_slug)).length };
   });

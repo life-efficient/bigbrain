@@ -13,11 +13,12 @@ import {
   cancelOutreachMessage,
   createOutreachAnnotation,
   updateOutreachAnnotationStatus,
-  enrollOutreachEntity, migrateOutreachEntities, setOutreachAffiliation,
+  enrollOutreachEntity, reviewOutreachEntity, migrateOutreachEntities, setOutreachAffiliation,
 } from './outreach.js';
 
 const mutations = {
   '/entities/enroll': enrollOutreachEntity,
+  '/entities/review': reviewOutreachEntity,
   '/entities/migrate': migrateOutreachEntities,
   '/affiliations': setOutreachAffiliation,
   '/audiences': createOutreachAudience,

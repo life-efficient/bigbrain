@@ -87,3 +87,35 @@ test('Entity HTTP contract exposes canonical choices, membership and sourced aff
     await assert.rejects(() => call('/entities/enroll'), { statusCode: 405 });
   } finally { f.db.raw.close(); await fs.rm(f.root, { recursive: true, force: true }); }
 });
+
+test('Organization review persists notes with revision and owner guards and rejects unavailable qualification', async () => {
+  const f = await fixture();
+  const owner = { actor: { email: 'one@example.com' } };
+  const call = (method, body, options = owner) => handleOutreachRequest(f.config, f.db, { method }, new URL('http://localhost/api/overlays/outreach/entities/review'), { ...options, readJsonRequest: async () => body });
+  try {
+    const before = await fs.readFile(path.join(f.home, 'organizations/acme.md'), 'utf8');
+    await enrollOutreachEntity(f.db, { page_slug: 'organizations/acme' }, owner);
+    let organization = (await buildOutreachPayload(f.config, f.db, owner)).organizations[0];
+    assert.equal(organization.status, 'pending');
+    const input = { page_slug: organization.page_slug, expected_revision: organization.revision, status: 'qualified', review_note: 'Verified mandate and current location.' };
+    await assert.rejects(() => call('GET', input), { statusCode: 405 });
+    await assert.rejects(() => call('POST', input, { actor: { email: 'two@example.com' } }), { statusCode: 404 });
+    organization = (await call('POST', input)).organizations[0];
+    assert.equal(organization.status, 'qualified');
+    assert.equal(organization.review_note, input.review_note);
+    assert.ok(organization.reviewed_at);
+    assert.equal(organization.revision, 2);
+    await assert.rejects(() => call('POST', input), { statusCode: 409 });
+    organization = (await call('POST', { ...input, expected_revision: 2, status: 'pending', review_note: '' })).organizations[0];
+    assert.equal(organization.status, 'pending');
+    assert.equal(organization.reviewed_at, null);
+    assert.equal(await fs.readFile(path.join(f.home, 'organizations/acme.md'), 'utf8'), before);
+    await enrollOutreachEntity(f.db, { page_slug: 'people/alice' }, owner);
+    await assert.rejects(() => call('POST', { ...input, page_slug: 'people/alice', expected_revision: 1 }), { statusCode: 400 });
+    f.db.raw.prepare("DELETE FROM pages WHERE slug = 'organizations/acme'").run();
+    await assert.rejects(() => call('POST', { ...input, expected_revision: 3 }), { statusCode: 409 });
+    organization = (await call('POST', { ...input, status: 'rejected', expected_revision: 3 })).organizations[0];
+    assert.equal(organization.status, 'rejected');
+    assert.equal(organization.page, null);
+  } finally { f.db.raw.close(); await fs.rm(f.root, { recursive: true, force: true }); }
+});
