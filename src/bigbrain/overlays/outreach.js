@@ -48,7 +48,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   return {
     overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 3 },
     brain: { brain_id: config.brainId, brain_name: config.brainName },
-    audiences,
+    audiences: audiences.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, { audience_id: row.id }) })),
     prospects: prospects.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, row) })),
     templates: templates.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, { ...row, template_id: row.id }) })),
     messages: messages.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, row) })),

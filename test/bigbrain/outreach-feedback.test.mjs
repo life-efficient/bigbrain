@@ -91,10 +91,17 @@ test('Future drafts retain relevant feedback without inserting guidance into out
   });
   const draft = await sample(db, prospect);
   assert.equal(draft.message, template.body);
+  const draftNote = await createOutreachAnnotation(db, annotation(template, {
+    id: 'draft-note', target_type: 'message', target_id: draft.id, expected_revision: draft.revision,
+    field: 'message', source_text: draft.message, body: 'Make future drafts more concise.',
+  }));
+  assert.equal(draftNote.source_text, draft.message);
+  await updateOutreachAnnotationStatus(db, { id: draftNote.id, expected_revision: draftNote.revision, status: 'resolved' });
   assert.deepEqual(new Set(draft.feedback_context.map((row) => row.id)), new Set([comment.id, audienceComment.id]));
   const resolved = await updateOutreachAnnotationStatus(db, { id: comment.id, expected_revision: comment.revision, status: 'resolved' });
   await assert.rejects(() => updateOutreachAnnotationStatus(db, { id: comment.id, expected_revision: 1, status: 'active' }), { statusCode: 409 });
   const payload = await buildOutreachPayload(config, db);
+  assert.deepEqual(payload.audiences.find((row) => row.id === audience.id).applicable_feedback.map((row) => row.id), [audienceComment.id], 'new template editor receives audience writing guidance');
   assert.equal(payload.messages[0].feedback_context.length, 2, 'prepared context is immutable');
   assert.deepEqual(payload.messages[0].applicable_feedback.map((row) => row.id), [audienceComment.id]);
   await cancelOutreachMessage(db, { id: draft.id, expected_revision: draft.revision });
