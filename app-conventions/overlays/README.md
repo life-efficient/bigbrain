@@ -41,7 +41,8 @@ skill, and dashboard experience.
 
 ## Outreach
 
-Outreach lives at `/overlays/outreach`, with Audiences, Review queue and Activity views.
+Outreach lives at `/overlays/outreach`, with Audiences, People, Organizations,
+Review queue and Activity views.
 Display audiences as a single-column list of full-width cards at every viewport size.
 Cards start collapsed, showing only name, description and prospect count. Clicking
 the card or activating it with the keyboard reveals criteria and management actions.
@@ -100,9 +101,27 @@ slug and channel across audiences. These checks do not establish global identity
 or replace history reconciliation. Before fresh contact, check available legacy
 outreach ledgers and the current channel conversation by exact profile identity
 and name; unresolved history remains a review gap, not evidence of no contact.
-Company-link checks and external-history checks are review responsibilities until
-explicitly implemented. Discovery or qualification never authorizes automatic
+Affiliation evidence and external-history checks remain review responsibilities.
+Discovery or qualification never authorizes automatic
 sending, and an ambiguous send must be reconciled before any retry.
+
+### People and organizations
+
+Canonical people and organization pages remain the source for entity titles,
+summaries and durable facts. Outreach membership is a page-scoped overlay record,
+keyed by the canonical page slug and isolated by Brain and owner. Do not duplicate
+entity descriptions or add workflow tags to canonical Markdown. A person can be
+enrolled independently of an audience; adding a prospect also enrolls that person.
+Backfill legacy prospect membership only through an explicit migration write,
+never as a side effect of reading the dashboard.
+
+Affiliations explicitly connect an enrolled person to an enrolled organization,
+with a source URL and optional role context. Never infer employment from arbitrary
+Markdown links. Preserve former affiliations when someone changes roles, and
+reject stale updates. Directories hydrate canonical page content on read, show
+unavailable pages explicitly, and link to the ordinary Brain page. Organizations
+show associated people so prior contact can be reviewed across colleagues.
+Membership and affiliation do not qualify a person or authorize outreach.
 
 ### Templates and activity
 
