@@ -145,6 +145,48 @@ test('Outreach reads beyond the overlay store page size', async () => {
   } finally { db.raw.close(); await fs.rm(fixture.root, { recursive: true, force: true }); }
 });
 
+test('Audience priority persists, orders stars before prospect counts, and preserves owner and revision guards', async () => {
+  const fixture = await createFixture();
+  let db = await openDatabase(fixture.config);
+  try {
+    const actor = { email: 'priority@example.com' };
+    const ownerKey = 'member:priority@example.com';
+    for (const [id, name] of [['empty', 'A empty'], ['one', 'B one'], ['two', 'Z two'], ['star', 'Z starred']]) {
+      const created = await createOutreachAudience(db, { ...audienceInput, id, name }, { actor });
+      assert.equal(created.starred, false);
+    }
+    await addOutreachProspect(db, { ...prospectInput, audience_id: 'one' }, { actor });
+    await addOutreachProspect(db, { ...prospectInput, audience_id: 'two' }, { actor });
+    await addOutreachProspect(db, { ...prospectInput, audience_id: 'two', page_slug: 'people/bob' }, { actor });
+    // Existing records without the new field remain unstarred, without a GET write.
+    const { id: unusedId, ...legacyFields } = audienceInput;
+    await upsertOverlayRecord(db, { ownerKey, overlayId: 'outreach', recordType: 'audience', scopeKey: 'legacy', data: { ...legacyFields, name: 'A empty', revision: 1 } });
+    const beforeStar = await buildOutreachPayload(fixture.config, db, { actor });
+    assert.deepEqual(beforeStar.audiences.map(row => row.id), ['two', 'one', 'empty', 'legacy', 'star']);
+    assert.equal(beforeStar.audiences.find(row => row.id === 'legacy').starred, false);
+    assert.equal((await getOverlayRecord(db, { ownerKey, overlayId: 'outreach', recordType: 'audience', scopeKey: 'legacy' })).data.starred, undefined);
+
+    for (const starred of ['true', 1, null, {}]) {
+      await assert.rejects(() => updateOutreachAudience(db, { id: 'star', expected_revision: 1, starred }, { actor }), { statusCode: 400 });
+      await assert.rejects(() => createOutreachAudience(db, { ...audienceInput, id: 'invalid', starred }, { actor }), { statusCode: 400 });
+    }
+    await assert.rejects(() => updateOutreachAudience(db, { id: 'star', expected_revision: 1, starred: true }), { statusCode: 404 });
+    const starred = await updateOutreachAudience(db, { id: 'star', expected_revision: 1, starred: true }, { actor });
+    assert.equal(starred.starred, true);
+    await assert.rejects(() => updateOutreachAudience(db, { id: 'star', expected_revision: 1, starred: false }, { actor }), { statusCode: 409 });
+    // Ordinary audience edits must retain its saved priority.
+    await updateOutreachAudience(db, { id: 'star', expected_revision: 2, description: 'Updated description.' }, { actor });
+    db.raw.close();
+    db = await openDatabase(fixture.config);
+    const payload = await buildOutreachPayload(fixture.config, db, { actor });
+    assert.deepEqual(payload.audiences.map(row => row.id), ['star', 'two', 'one', 'empty', 'legacy']);
+    assert.equal(payload.audiences[0].starred, true);
+    assert.deepEqual((await buildOutreachPayload(fixture.config, db)).audiences, []);
+    await updateOutreachAudience(db, { id: 'star', expected_revision: 3, starred: false }, { actor });
+    assert.equal((await buildOutreachPayload(fixture.config, db, { actor })).audiences[0].id, 'two');
+  } finally { db.raw.close(); await fs.rm(fixture.root, { recursive: true, force: true }); }
+});
+
 async function createFixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bigbrain-outreach-'));
   const brainHome = path.join(root, 'brain');

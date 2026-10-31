@@ -26,7 +26,15 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
     listAll(db, owner, 'entity'), listAll(db, owner, 'affiliation'),
   ]);
   const annotations = annotationRecords.map(response).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
-  const audiences = audienceRecords.map(response).sort((a, b) => a.name.localeCompare(b.name));
+  const prospectCounts = new Map();
+  for (const record of prospectRecords) {
+    const id = record.data.audience_id;
+    prospectCounts.set(id, (prospectCounts.get(id) || 0) + 1);
+  }
+  const audiences = audienceRecords.map(record => ({ ...response(record), starred: record.data.starred === true }))
+    .sort((a, b) => Number(b.starred) - Number(a.starred)
+      || (prospectCounts.get(b.id) || 0) - (prospectCounts.get(a.id) || 0)
+      || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const audienceMap = new Map(audiences.map((row) => [row.id, row]));
   const affiliations = affiliationRecords.map(response);
   const slugs = [...new Set([...prospectRecords, ...messageRecords, ...entityRecords].map((record) => record.data.page_slug).concat(affiliations.flatMap(row => [row.person_slug, row.organization_slug])))];
@@ -259,7 +267,9 @@ function outreachDirectory(pages, entityRecords, prospects, messages, affiliatio
 }
 
 function audienceFields(input) {
+  if (input?.starred !== undefined && typeof input.starred !== 'boolean') throw problem('Starred must be a boolean.', 400);
   return {
+    starred: input?.starred ?? false,
     name: text(input?.name, 'Audience name', { required: true, max: 160 }),
     description: text(input?.description, 'Description', { required: true }),
     inclusion_criteria: text(input?.inclusion_criteria, 'Inclusion criteria'),
