@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { RotateCcw, X } from 'lucide-react';
@@ -71,3 +72,7 @@ export function EditorFooter({ saving, error, disabled, label, conflict = false,
 export function Field({ label, children }) { return <label className="outreach-field"><span>{label}</span>{children}</label>; }
 export function safeUrl(value) { try { const url = new URL(value); return ['https:', 'http:'].includes(url.protocol) ? url.href : null; } catch { return null; } }
 export function formatDate(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? 'date unavailable' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
+
+export function HeaderFilters({ container, children }) {
+  return container ? createPortal(children, container) : null;
+}

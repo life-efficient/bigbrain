@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ExternalLink, History, MessageSquare, Pause, Pencil, Play, Plus, RotateCcw, Search, Star, Users, X } from 'lucide-react';
 import { Select } from '../components/select.jsx';
-import { Editor, EditorFooter, Field, useSubmit, request, safeUrl, formatDate } from './outreach-controls.jsx';
+import { Editor, EditorFooter, HeaderFilters, Field, useSubmit, request, safeUrl, formatDate } from './outreach-controls.jsx';
 import { AudienceTemplates, OutreachActivity, TemplateEditor, PrepareMessageEditor, SentMessageEditor, ResponseEditor, CancelDraftEditor, channelLabel } from './outreach-messages.jsx';
-import { OutreachFeedbackProvider, FeedbackButton, AnnotatedText } from './outreach-feedback.jsx';
+import { OutreachFeedbackProvider, AnnotatedText } from './outreach-feedback.jsx';
 import { OutreachDirectory, OutreachEnrollmentEditor, OutreachAffiliationEditor } from './outreach-entities.jsx';
 import { outreachStyles } from './outreach-styles.js';
 
@@ -13,6 +13,7 @@ const emptyAudience = { name: '', description: '', inclusion_criteria: '', exclu
 
 export function OutreachPanel({ onOpenPage }) {
   const [data, setData] = useState(null);
+  const [filterContainer, setFilterContainer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('audiences');
@@ -96,13 +97,11 @@ export function OutreachPanel({ onOpenPage }) {
 
   return <OutreachFeedbackProvider annotations={data?.annotations || []} records={data || {}} onUpdated={refreshed}><section className="overlay-page outreach-page">
     <style>{outreachStyles}</style>
-    <div className="outreach-heading"><h1>Outreach</h1><div className="outreach-card-actions"><FeedbackButton />
-      <button type="button" className="graph-button outreach-icon-button" title="Refresh outreach" aria-label="Refresh outreach" disabled={loading || Boolean(busy)} onClick={load}><RotateCcw size={16} /></button></div>
-    </div>
-    <div className="outreach-toolbar">
+    <div className="outreach-toolbar"><h1>Outreach</h1>
       <div className="outreach-tabs" role="tablist" aria-label="Outreach views">
         {OUTREACH_TABS.map(([key, label]) => <button key={key} id={`outreach-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`outreach-panel-${key}`} tabIndex={tab === key ? 0 : -1} onKeyDown={event => tabKey(event, key)} onClick={() => setTab(key)}>{label}{key === 'queue' && data ? <span className="outreach-tab-count">{pending}</span> : null}</button>)}
       </div>
+      <div className="outreach-header-filters" ref={setFilterContainer} />
       {tab !== 'activity' ? <button type="button" className="graph-button primary" disabled={!data || Boolean(busy) || (tab === 'queue' && !audiences.some(audience => audience.status === 'active'))} onClick={() => openEditor(tab === 'audiences' ? { type: 'audience' } : tab === 'queue' ? { type: 'prospect' } : { type: 'enrollment', entityType: tab })}><Plus size={16} />{tab === 'audiences' ? 'New audience' : tab === 'queue' ? 'Add prospect' : tab === 'people' ? 'Add person' : 'Add organization'}</button> : null}
     </div>
     {error ? <div className="outreach-error" role="alert"><span>{error}</span><button className="graph-button" type="button" onClick={load} disabled={loading}>Retry</button></div> : null}
@@ -130,10 +129,10 @@ export function OutreachPanel({ onOpenPage }) {
         })}</div> : <EmptyState title="Define your first audience" description="Describe the people you want to connect with and what makes them a good fit." action={<button type="button" className="graph-button" onClick={() => openEditor({ type: 'audience' })}><Plus size={16} />New audience</button>} />}
       </> : null}
     </div> : tab === 'queue' ? <div id="outreach-panel-queue" role="tabpanel" aria-labelledby="outreach-tab-queue" className="outreach-view">
-      <div className="outreach-filters"><div className="outreach-search"><Search size={15} /><input type="search" aria-label="Search prospects" placeholder="Search prospects" value={query} onChange={event => setQuery(event.target.value)} /></div>
+      <HeaderFilters container={filterContainer}><div className="outreach-filters"><div className="outreach-search"><Search size={15} /><input type="search" aria-label="Search prospects" placeholder="Search prospects" value={query} onChange={event => setQuery(event.target.value)} /></div>
         <Select aria-label="Filter by audience" value={audienceFilter} onValueChange={setAudienceFilter} options={[{ value: 'all', label: 'All audiences' }, ...audienceOptions]} />
         <Select aria-label="Filter by review status" value={statusFilter} onValueChange={setStatusFilter} options={[{ value: 'pending', label: 'Pending review' }, { value: 'qualified', label: 'Qualified' }, { value: 'rejected', label: 'Not a fit' }, { value: 'all', label: 'All statuses' }]} />
-      </div>
+      </div></HeaderFilters>
       {loading && !data ? <LoadingCards /> : data ? <>
         <div className="outreach-section-meta"><span>{filtered.length} {filtered.length === 1 ? 'prospect' : 'prospects'}</span>{loading ? <span>Refreshing…</span> : null}</div>
         {filtered.length ? <div className="outreach-prospects">{filtered.map(prospect => <article key={prospect.id} className="outreach-prospect">
@@ -153,9 +152,9 @@ export function OutreachPanel({ onOpenPage }) {
         </article>)}</div> : <EmptyState title={prospects.length ? 'No prospects match these filters' : 'Your review queue is clear'} description={prospects.length ? 'Try another audience or review status.' : 'Add a person to an audience with evidence of why they fit.'} action={prospects.length ? <button type="button" className="graph-button" onClick={() => { setQuery(''); setAudienceFilter('all'); setStatusFilter('all'); }}>Clear filters</button> : null} />}
       </> : null}
     </div> : tab === 'people' || tab === 'organizations' ? <div id={`outreach-panel-${tab}`} role="tabpanel" aria-labelledby={`outreach-tab-${tab}`} className="outreach-view">
-      {loading && !data ? <LoadingCards /> : data ? <OutreachDirectory key={tab} type={tab} data={data} onOpenPage={onOpenPage} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /> : null}
+      {loading && !data ? <LoadingCards /> : data ? <OutreachDirectory filterContainer={filterContainer} key={tab} type={tab} data={data} onOpenPage={onOpenPage} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /> : null}
     </div> : <div id="outreach-panel-activity" role="tabpanel" aria-labelledby="outreach-tab-activity" className="outreach-view">
-      {loading && !data ? <LoadingCards /> : data ? <OutreachActivity messages={data.messages || []} audiences={audiences} onOpenPage={onOpenPage} onRecordSent={record => openEditor({ type: 'sent', record })} onReview={record => openEditor({ type: 'response', record })} onCancel={record => openEditor({ type: 'cancel-draft', record })} /> : null}
+      {loading && !data ? <LoadingCards /> : data ? <OutreachActivity filterContainer={filterContainer} messages={data.messages || []} audiences={audiences} onOpenPage={onOpenPage} onRecordSent={record => openEditor({ type: 'sent', record })} onReview={record => openEditor({ type: 'response', record })} onCancel={record => openEditor({ type: 'cancel-draft', record })} /> : null}
     </div>}
     {editor?.type === 'enrollment' ? <OutreachEnrollmentEditor type={editor.entityType} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
     {editor?.type === 'affiliation' ? <OutreachAffiliationEditor person={editor.person} data={data} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}

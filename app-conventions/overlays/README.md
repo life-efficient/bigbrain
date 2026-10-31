@@ -49,7 +49,10 @@ Keep the saved star toggle visible on collapsed cards as a separate icon button
 that does not expand the card; expose its pressed state and accessible name.
 Cards start collapsed, showing only name, description and prospect count. Clicking
 the card or activating it with the keyboard reveals criteria and management actions.
-Keep the heading, tabs, actions, filters and counts fixed above each list. The
+Keep title, tabs, view filters and the add action in one compact header, wrapping
+only when the available width requires it. Omit standalone Feedback and Refresh
+buttons; text annotations retain their contextual feedback actions.
+Keep the header and counts fixed above each list. The
 workspace fills the available height; only the audience, prospect or message
 list scrolls, including when cards expand beyond the viewport.
 Keep its panel, styles, HTTP adapter and domain logic in the overlay directories.
