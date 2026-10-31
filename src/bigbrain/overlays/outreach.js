@@ -276,7 +276,7 @@ function audienceFields(input) {
     exclusion_criteria: text(input?.exclusion_criteria, 'Exclusion criteria'),
     relevance: text(input?.relevance, 'Reason to connect'),
     channel: choice(input?.channel ?? 'linkedin', ['linkedin'], 'Channel'),
-    status: choice(input?.status ?? 'active', ['active', 'paused'], 'Audience status'),
+    status: choice(input?.status ?? 'active', ['priority', 'active', 'paused'], 'Audience status'),
   };
 }
 
@@ -411,7 +411,7 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
     if (prospect.data.status !== 'qualified') throw problem('Qualify this prospect before preparing a message.', 409);
     if (!isPerson(await getPageRecord(tx, prospect.data.page_slug))) throw problem('The person page is no longer available.', 409);
     const audience = await requireRecord(tx, owner, 'audience', prospect.data.audience_id);
-    if (audience.data.status !== 'active') throw problem('Resume this audience before preparing a message.', 409);
+    if (audience.data.status === 'paused') throw problem('Resume this audience before preparing a message.', 409);
     const priorMessages = await listAll(tx, owner, 'message');
     if (priorMessages.some((row) => row.data.page_slug === prospect.data.page_slug && row.data.channel === channel && row.data.status !== 'cancelled')) {
       throw problem('This person already has an outreach message on this channel. Review the existing conversation.', 409);

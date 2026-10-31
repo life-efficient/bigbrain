@@ -76,6 +76,23 @@ test('Sampling uses only active audience/channel templates and preserves its sna
   assert.equal(payload.template_stats.find((entry) => entry.template_id === row.template_id && entry.template_revision === 1).sent, 0);
 });
 
+test('Priority audiences persist and remain eligible for prospecting and message preparation', async (t) => {
+  const { db, config, prospects } = await setup(t);
+  const priority = await updateOutreachAudience(db, { id: audience.id, expected_revision: 1, status: 'priority' }, options);
+  assert.equal(priority.status, 'priority');
+  const added = await addOutreachProspect(db, { audience_id: audience.id, page_slug: 'people/alice', fit_reason: 'Documented investing role.', source_url: 'https://example.com/alice' }, options);
+  assert.equal(added.id, prospects.alice.id);
+  assert.equal((await draft(db, prospects)).status, 'draft');
+  const secondConnection = await openDatabase(config);
+  try {
+    assert.equal((await buildOutreachPayload(config, secondConnection)).audiences[0].status, 'priority');
+  } finally { secondConnection.raw.close(); }
+  const created = await createOutreachAudience(db, { ...audience, id: 'new-priority', status: 'priority' }, options);
+  assert.equal(created.status, 'priority');
+  const newProspect = await addOutreachProspect(db, { audience_id: created.id, page_slug: 'people/bob', fit_reason: 'Documented investing role.', source_url: 'https://example.com/bob' }, options);
+  assert.equal(newProspect.status, 'pending');
+});
+
 test('Initial contact deduplication crosses audiences and cancelled drafts can be replaced', async (t) => {
   const { db, prospects } = await setup(t);
   const first = await draft(db, prospects);
