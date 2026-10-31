@@ -13,10 +13,11 @@ export function outreachOwnerKey(actor = null) {
 
 export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   const owner = outreachOwnerKey(actor);
-  const [audienceRecords, prospectRecords, templateRecords, messageRecords] = await Promise.all([
+  const [audienceRecords, prospectRecords, templateRecords, messageRecords, annotationRecords] = await Promise.all([
     listAll(db, owner, 'audience'), listAll(db, owner, 'prospect'),
-    listAll(db, owner, 'template'), listAll(db, owner, 'message'),
+    listAll(db, owner, 'template'), listAll(db, owner, 'message'), listAll(db, owner, 'annotation'),
   ]);
+  const annotations = annotationRecords.map(response).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
   const audiences = audienceRecords.map(response).sort((a, b) => a.name.localeCompare(b.name));
   const audienceMap = new Map(audiences.map((row) => [row.id, row]));
   const slugs = [...new Set([...prospectRecords, ...messageRecords].map((record) => record.data.page_slug))];
@@ -45,12 +46,13 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
     };
   }).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
   return {
-    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 2 },
+    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 3 },
     brain: { brain_id: config.brainId, brain_name: config.brainName },
     audiences,
-    prospects,
-    templates,
-    messages,
+    prospects: prospects.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, row) })),
+    templates: templates.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, { ...row, template_id: row.id }) })),
+    messages: messages.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, row) })),
+    annotations,
     template_stats: templateStats(templates, messages),
     summary: {
       audiences: audiences.length,
@@ -290,6 +292,9 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
     ));
     if (!templates.length) throw problem('Add an active template for this audience and channel first.', 409);
     const template = templates[randomInt(templates.length)];
+    const feedback = relevantFeedback((await listAll(tx, owner, 'annotation')).map(response), {
+      audience_id: prospect.data.audience_id, page_slug: prospect.data.page_slug, template_id: template.scope_key,
+    });
     return save(tx, owner, 'message', id, {
       template_id: template.scope_key,
       template_revision: template.data.revision,
@@ -300,6 +305,7 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
       prospect_id: prospectId,
       channel,
       message: template.data.body,
+      feedback_context: feedback,
       status: 'draft',
       revision: 1,
       recipient_url: '',
@@ -450,6 +456,77 @@ export async function cancelOutreachMessage(db, input, { actor = null, now = new
     if (existing.data.status !== 'draft') throw problem('Only an unsent draft can be cancelled.', 409);
     return save(tx, owner, 'message', id, {
       ...existing.data, status: 'cancelled', revision: existing.data.revision + 1,
+    }, now);
+  });
+}
+
+
+// Feedback is private writing guidance; it is never inserted into outbound text.
+function relevantFeedback(annotations, context) {
+  return annotations.filter((row) => row.status === 'active' && (
+    row.target_type === 'prospect' ? Boolean(context.page_slug && row.page_slug === context.page_slug)
+      : row.target_type === 'template' ? row.template_id === context.template_id
+        : row.audience_id === context.audience_id
+  ));
+}
+
+export async function createOutreachAnnotation(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = input?.id == null ? randomUUID() : identifier(input.id);
+  const targetType = choice(input?.target_type, ['audience', 'prospect', 'template', 'message'], 'Feedback target');
+  const targetId = identifier(input?.target_id);
+  const fields = {
+    audience: ['description', 'inclusion_criteria', 'exclusion_criteria', 'relevance'],
+    prospect: ['summary', 'fit_reason', 'review_note'], template: ['body'], message: ['message'],
+  };
+  const field = choice(input?.field, fields[targetType], 'Feedback field');
+  const sourceText = exactText(input?.source_text, 'Selected text source');
+  const quote = exactText(input?.quote, 'Selected text');
+  const body = text(input?.body, 'Feedback', { required: true });
+  const start = input?.start;
+  const end = input?.end;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > sourceText.length || sourceText.slice(start, end) !== quote) {
+    throw problem('Select an exact passage from this text.', 400);
+  }
+  return mutate(db, owner, async (tx) => {
+    const existing = await get(tx, owner, 'annotation', id);
+    if (existing) {
+      const expected = { target_type: targetType, target_id: targetId, field, source_text: sourceText, quote, start, end, body };
+      if (!Object.entries(expected).every(([key, value]) => existing.data[key] === value)) {
+        throw problem('This feedback identifier has already been used.', 409);
+      }
+      return response(existing);
+    }
+    const target = await requireRecord(tx, owner, targetType, targetId);
+    checkRevision(target, input?.expected_revision);
+    let currentText = target.data[field];
+    if (targetType === 'prospect' && field === 'summary') {
+      const person = await getPageRecord(tx, target.data.page_slug);
+      if (!isPerson(person)) throw problem('The person page is no longer available.', 409);
+      currentText = person.summary || '';
+    }
+    if (currentText !== sourceText) throw problem('This text changed. Refresh before adding feedback.', 409);
+    return save(tx, owner, 'annotation', id, {
+      target_type: targetType, target_id: targetId, target_revision: target.data.revision,
+      audience_id: targetType === 'audience' ? targetId : target.data.audience_id,
+      page_slug: target.data.page_slug || null,
+      template_id: targetType === 'template' ? targetId : target.data.template_id || null,
+      template_revision: targetType === 'template' ? target.data.revision : target.data.template_revision || null,
+      field, source_text: sourceText, quote, start, end, body,
+      status: 'active', revision: 1,
+    }, now);
+  });
+}
+
+export async function updateOutreachAnnotationStatus(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  const status = choice(input?.status, ['active', 'resolved'], 'Feedback status');
+  return mutate(db, owner, async (tx) => {
+    const existing = await requireRecord(tx, owner, 'annotation', id);
+    checkRevision(existing, input?.expected_revision);
+    return save(tx, owner, 'annotation', id, {
+      ...existing.data, status, revision: existing.data.revision + 1,
     }, now);
   });
 }

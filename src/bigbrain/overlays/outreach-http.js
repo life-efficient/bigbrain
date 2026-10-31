@@ -11,6 +11,8 @@ import {
   recordOutreachSent,
   reviewOutreachResponse,
   cancelOutreachMessage,
+  createOutreachAnnotation,
+  updateOutreachAnnotationStatus,
 } from './outreach.js';
 
 const mutations = {
@@ -24,6 +26,8 @@ const mutations = {
   '/messages/sent': recordOutreachSent,
   '/messages/review': reviewOutreachResponse,
   '/messages/cancel': cancelOutreachMessage,
+  '/annotations': createOutreachAnnotation,
+  '/annotations/status': updateOutreachAnnotationStatus,
 };
 
 export async function handleOutreachRequest(config, db, req, url, { actor = null, readJsonRequest } = {}) {
