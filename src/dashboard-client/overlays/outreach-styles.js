@@ -22,6 +22,18 @@ export const outreachStyles = `
 .outreach-audiences,.outreach-prospects,.outreach-message-list,.outreach-directory { flex:1; min-height:0; overflow:auto; align-content:start; grid-auto-rows:max-content; }
 .outreach-directory { display:grid; gap:12px; }
 .outreach-entity { display:grid; gap:12px; padding:18px; border:1px solid var(--line); border-radius:10px; background:var(--card); min-width:0; }
+.outreach-entity-compact { position:relative; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 16px; }
+.outreach-entity-compact:hover,.outreach-entity-compact.selected { background:var(--surface); }
+.outreach-entity-compact-copy { min-width:0; display:grid; gap:6px; }
+.outreach-entity-compact-copy p { margin:0; font-size:12px; }
+.outreach-entity-open { font-size:15px; font-weight:600; }
+.outreach-entity-open::after { content:""; position:absolute; inset:0; }
+.outreach-entity-open:hover { text-decoration:none; }
+.outreach-entity-compact-review { position:relative; z-index:1; display:grid; gap:6px; flex-shrink:0; }
+.outreach-entity-compact-review .outreach-card-heading,.outreach-entity-review-row { display:flex; align-items:center; justify-content:flex-end; gap:12px; }
+.outreach-entity-detail { display:grid; gap:16px; }
+.outreach-entity-detail h2 { margin:0; font-size:15px; }
+@media(max-width:600px) { .outreach-entity-compact { flex-wrap:wrap; } .outreach-entity-compact-review { margin-left:auto; } }
 .outreach-entity h2 { margin:0; font-size:16px; font-weight:600; }
 .outreach-entity-relations,.outreach-affiliation-choices { display:grid; gap:8px; }
 .outreach-entity-relation { display:flex; gap:10px; flex-wrap:wrap; align-items:baseline; font-size:13px; }
