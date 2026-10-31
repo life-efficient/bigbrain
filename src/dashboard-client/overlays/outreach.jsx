@@ -102,15 +102,20 @@ export function OutreachPanel({ onOpenPage }) {
         {audiences.length ? <div className="outreach-audiences">{audiences.map(audience => {
           const matches = prospects.filter(prospect => prospect.audience_id === audience.id);
           const awaiting = matches.filter(prospect => prospect.status === 'pending').length;
-          return <article className="outreach-audience" key={audience.id}>
+          return <details className="outreach-audience" key={audience.id}>
+            <summary className="outreach-audience-summary">
+              <span className="outreach-audience-copy"><span className="outreach-audience-name">{audience.name}</span><span className="outreach-description">{audience.description}</span></span>
+              <span className="outreach-audience-count">{matches.length} {matches.length === 1 ? 'prospect' : 'prospects'}</span>
+            </summary>
+            <div className="outreach-audience-details">
             <div className="outreach-card-heading"><span className={`outreach-status ${audience.status}`}>{audience.status === 'paused' ? 'Paused' : 'Active'}</span><span className="meta">LinkedIn</span></div>
-            <h2>{audience.name}</h2><p className="outreach-description">{audience.description}</p>
             <dl className="outreach-criteria">{audience.inclusion_criteria ? <><dt>Looking for</dt><dd>{audience.inclusion_criteria}</dd></> : null}{audience.exclusion_criteria ? <><dt>Exclude</dt><dd>{audience.exclusion_criteria}</dd></> : null}{audience.relevance ? <><dt>Reason to connect</dt><dd>{audience.relevance}</dd></> : null}</dl>
             <div className="outreach-card-footer"><button type="button" className="outreach-text-button" onClick={() => { setAudienceFilter(audience.id); setStatusFilter('all'); setQuery(''); setTab('queue'); }}>{matches.length} prospects <span>· {awaiting} to review</span></button>
               <div className="outreach-card-actions"><button type="button" className="graph-button outreach-icon-button" title="Edit audience" aria-label={`Edit ${audience.name}`} disabled={Boolean(busy)} onClick={() => openEditor({ type: 'audience', record: audience })}><Pencil size={15} /></button>
                 <button type="button" className="graph-button outreach-icon-button" title={audience.status === 'paused' ? 'Resume audience' : 'Pause audience'} aria-label={`${audience.status === 'paused' ? 'Resume' : 'Pause'} ${audience.name}`} disabled={Boolean(busy)} onClick={() => toggleAudience(audience)}>{audience.status === 'paused' ? <Play size={15} /> : <Pause size={15} />}</button></div>
             </div>
-          </article>;
+            </div>
+          </details>;
         })}</div> : <EmptyState title="Define your first audience" description="Describe the people you want to connect with and what makes them a good fit." action={<button type="button" className="graph-button" onClick={() => openEditor({ type: 'audience' })}><Plus size={16} />New audience</button>} />}
       </> : null}
     </div> : <div id="outreach-panel-queue" role="tabpanel" aria-labelledby="outreach-tab-queue" className="outreach-view">
