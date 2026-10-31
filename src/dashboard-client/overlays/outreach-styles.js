@@ -85,9 +85,48 @@ export const outreachStyles = `
 .outreach-page button:disabled,.outreach-modal button:disabled { opacity:.5; cursor:not-allowed; }
 .outreach-page .graph-button,.outreach-modal .graph-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
 .outreach-page .graph-button svg,.outreach-modal .graph-button svg { flex-shrink:0; }
+
+.outreach-templates { display:grid; gap:10px; padding-top:14px; border-top:1px solid var(--line); min-width:0; }
+.outreach-template-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.outreach-template-heading h3 { margin:0; font-size:13px; font-weight:600; }
+.outreach-template { border:1px solid var(--line); border-radius:8px; background:var(--surface); min-width:0; }
+.outreach-template > summary { display:flex; align-items:center; justify-content:space-between; gap:12px; cursor:pointer; padding:12px 14px; list-style:none; }
+.outreach-template > summary::-webkit-details-marker { display:none; }
+.outreach-template > summary > span:first-child { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.outreach-template > summary strong { font-size:13px; font-weight:500; }
+.outreach-template > summary:focus-visible { background:var(--card); border-radius:8px; }
+.outreach-template-content { display:grid; gap:12px; padding:0 14px 14px; }
+.outreach-template-actions,.outreach-message-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+.outreach-stats-wrap { overflow:auto; }
+.outreach-template-stats { width:100%; border-collapse:collapse; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.outreach-template-stats caption { text-align:left; font-size:12px; padding:4px 0 10px; color:var(--muted); }
+.outreach-template-stats th,.outreach-template-stats td { padding:8px 12px; text-align:right; border-bottom:1px solid var(--line); }
+.outreach-template-stats th { font-weight:500; color:var(--muted); }
+.outreach-template-stats th:first-child,.outreach-template-stats td:first-child { padding-left:0; text-align:left; }
+.outreach-template-stats th:last-child,.outreach-template-stats td:last-child { padding-right:0; }
+.outreach-stats-note { font-size:11px; line-height:1.5; margin:0; color:var(--muted); }
+.outreach-message-list { display:grid; gap:14px; }
+.outreach-message-card { display:grid; gap:14px; padding:20px; border:1px solid var(--line); border-radius:10px; background:var(--card); min-width:0; }
+.outreach-message-person { display:grid; gap:5px; min-width:0; }
+.outreach-message-person button { font-size:15px; font-weight:600; }
+.outreach-exact-message { margin:0; padding:14px; border-radius:7px; background:var(--surface); white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; font-size:13px; color:var(--ink); }
+.outreach-template .outreach-exact-message { background:var(--card); }
+.outreach-message-evidence { display:grid; gap:8px; }
+.outreach-message-evidence p { margin:0; }
+.outreach-evidence-link { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); }
+.outreach-review-history { border-top:1px solid var(--line); padding-top:12px; }
+.outreach-review-history > summary { font-size:12px; color:var(--muted); cursor:pointer; }
+.outreach-review-history > div { display:grid; gap:8px; padding:14px 0; }
+.outreach-review-history > div + div { border-top:1px solid var(--line); }
+.outreach-review-history strong { font-size:12px; font-weight:500; }
+.outreach-review-history p { margin:0; }
+.outreach-message-details h4 { font-size:11px; font-weight:500; color:var(--muted); margin:0; }
 @media(max-width:640px) {
   .outreach-page { padding:8px 0 24px; gap:18px; }
   .outreach-heading h1 { font-size:22px; }
+  .outreach-template-heading { flex-wrap:wrap; }
+  .outreach-message-card { padding:16px; }
+  .outreach-tabs button { padding:8px 10px; }
   .outreach-toolbar { flex-wrap:wrap; gap:12px; }
   .outreach-toolbar > .graph-button { margin-left:auto; }
   .outreach-prospect { flex-direction:column; align-items:stretch; gap:16px; padding:16px; }

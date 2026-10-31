@@ -1,27 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { Check, ExternalLink, Pause, Pencil, Play, Plus, RotateCcw, Search, Users, X } from 'lucide-react';
 import { Select } from '../components/select.jsx';
+import { Editor, EditorFooter, Field, useSubmit, request, safeUrl, formatDate } from './outreach-controls.jsx';
+import { AudienceTemplates, OutreachActivity, TemplateEditor, PrepareMessageEditor, SentMessageEditor, ResponseEditor, CancelDraftEditor, channelLabel } from './outreach-messages.jsx';
 import { outreachStyles } from './outreach-styles.js';
 
-const API = '/api/overlays/outreach';
 const STATUS_LABELS = { pending: 'Pending review', qualified: 'Qualified', rejected: 'Not a fit' };
 const emptyAudience = { name: '', description: '', inclusion_criteria: '', exclusion_criteria: '', relevance: '', channel: 'linkedin', status: 'active' };
-
-async function request(path = '', input) {
-  const response = await fetch(`${API}${path}`, input === undefined ? undefined : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(body.error || (response.status === 409
-      ? 'This record changed elsewhere. Reload the latest version before saving.'
-      : 'Unable to save changes. Please try again.'));
-    error.status = response.status;
-    throw error;
-  }
-  return body;
-}
 
 export function OutreachPanel({ onOpenPage }) {
   const [data, setData] = useState(null);
@@ -79,7 +64,8 @@ export function OutreachPanel({ onOpenPage }) {
   function tabKey(event, current) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const next = event.key === 'Home' ? 'audiences' : event.key === 'End' ? 'queue' : current === 'audiences' ? 'queue' : 'audiences';
+    const tabs = ['audiences', 'queue', 'activity'];
+    const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[2] : tabs[(tabs.indexOf(current) + (event.key === 'ArrowRight' ? 1 : 2)) % tabs.length];
     setTab(next);
     document.getElementById(`outreach-tab-${next}`)?.focus();
   }
@@ -91,9 +77,9 @@ export function OutreachPanel({ onOpenPage }) {
     </div>
     <div className="outreach-toolbar">
       <div className="outreach-tabs" role="tablist" aria-label="Outreach views">
-        {[['audiences', 'Audiences'], ['queue', 'Review queue']].map(([key, label]) => <button key={key} id={`outreach-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`outreach-panel-${key}`} tabIndex={tab === key ? 0 : -1} onKeyDown={event => tabKey(event, key)} onClick={() => setTab(key)}>{label}{key === 'queue' && data ? <span className="outreach-tab-count">{pending}</span> : null}</button>)}
+        {[['audiences', 'Audiences'], ['queue', 'Review queue'], ['activity', 'Activity']].map(([key, label]) => <button key={key} id={`outreach-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`outreach-panel-${key}`} tabIndex={tab === key ? 0 : -1} onKeyDown={event => tabKey(event, key)} onClick={() => setTab(key)}>{label}{key === 'queue' && data ? <span className="outreach-tab-count">{pending}</span> : null}</button>)}
       </div>
-      <button type="button" className="graph-button primary" disabled={!data || Boolean(busy) || (tab === 'queue' && !audiences.some(audience => audience.status === 'active'))} onClick={() => openEditor(tab === 'audiences' ? { type: 'audience' } : { type: 'prospect' })}><Plus size={16} />{tab === 'audiences' ? 'New audience' : 'Add prospect'}</button>
+      {tab !== 'activity' ? <button type="button" className="graph-button primary" disabled={!data || Boolean(busy) || (tab === 'queue' && !audiences.some(audience => audience.status === 'active'))} onClick={() => openEditor(tab === 'audiences' ? { type: 'audience' } : { type: 'prospect' })}><Plus size={16} />{tab === 'audiences' ? 'New audience' : 'Add prospect'}</button> : null}
     </div>
     {error ? <div className="outreach-error" role="alert"><span>{error}</span><button className="graph-button" type="button" onClick={load} disabled={loading}>Retry</button></div> : null}
     {tab === 'audiences' ? <div id="outreach-panel-audiences" role="tabpanel" aria-labelledby="outreach-tab-audiences" className="outreach-view">
@@ -108,8 +94,9 @@ export function OutreachPanel({ onOpenPage }) {
               <span className="outreach-audience-count">{matches.length} {matches.length === 1 ? 'prospect' : 'prospects'}</span>
             </summary>
             <div className="outreach-audience-details">
-            <div className="outreach-card-heading"><span className={`outreach-status ${audience.status}`}>{audience.status === 'paused' ? 'Paused' : 'Active'}</span><span className="meta">LinkedIn</span></div>
+            <div className="outreach-card-heading"><span className={`outreach-status ${audience.status}`}>{audience.status === 'paused' ? 'Paused' : 'Active'}</span><span className="meta">{[...new Set((data?.templates || []).filter(template => template.audience_id === audience.id).map(template => template.channel))].map(channelLabel).join(' · ') || channelLabel(audience.channel)}</span></div>
             <dl className="outreach-criteria">{audience.inclusion_criteria ? <><dt>Looking for</dt><dd>{audience.inclusion_criteria}</dd></> : null}{audience.exclusion_criteria ? <><dt>Exclude</dt><dd>{audience.exclusion_criteria}</dd></> : null}{audience.relevance ? <><dt>Reason to connect</dt><dd>{audience.relevance}</dd></> : null}</dl>
+            <AudienceTemplates audience={audience} templates={data?.templates || []} stats={data?.template_stats || []} onEdit={record => openEditor({ type: 'template', audience, record })} onCreate={() => openEditor({ type: 'template', audience })} onUpdated={refreshed} />
             <div className="outreach-card-footer"><button type="button" className="outreach-text-button" onClick={() => { setAudienceFilter(audience.id); setStatusFilter('all'); setQuery(''); setTab('queue'); }}>{matches.length} prospects <span>· {awaiting} to review</span></button>
               <div className="outreach-card-actions"><button type="button" className="graph-button outreach-icon-button" title="Edit audience" aria-label={`Edit ${audience.name}`} disabled={Boolean(busy)} onClick={() => openEditor({ type: 'audience', record: audience })}><Pencil size={15} /></button>
                 <button type="button" className="graph-button outreach-icon-button" title={audience.status === 'paused' ? 'Resume audience' : 'Pause audience'} aria-label={`${audience.status === 'paused' ? 'Resume' : 'Pause'} ${audience.name}`} disabled={Boolean(busy)} onClick={() => toggleAudience(audience)}>{audience.status === 'paused' ? <Play size={15} /> : <Pause size={15} />}</button></div>
@@ -118,7 +105,7 @@ export function OutreachPanel({ onOpenPage }) {
           </details>;
         })}</div> : <EmptyState title="Define your first audience" description="Describe the people you want to connect with and what makes them a good fit." action={<button type="button" className="graph-button" onClick={() => openEditor({ type: 'audience' })}><Plus size={16} />New audience</button>} />}
       </> : null}
-    </div> : <div id="outreach-panel-queue" role="tabpanel" aria-labelledby="outreach-tab-queue" className="outreach-view">
+    </div> : tab === 'queue' ? <div id="outreach-panel-queue" role="tabpanel" aria-labelledby="outreach-tab-queue" className="outreach-view">
       <div className="outreach-filters"><div className="outreach-search"><Search size={15} /><input type="search" aria-label="Search prospects" placeholder="Search prospects" value={query} onChange={event => setQuery(event.target.value)} /></div>
         <Select aria-label="Filter by audience" value={audienceFilter} onValueChange={setAudienceFilter} options={[{ value: 'all', label: 'All audiences' }, ...audienceOptions]} />
         <Select aria-label="Filter by review status" value={statusFilter} onValueChange={setStatusFilter} options={[{ value: 'pending', label: 'Pending review' }, { value: 'qualified', label: 'Qualified' }, { value: 'rejected', label: 'Not a fit' }, { value: 'all', label: 'All statuses' }]} />
@@ -132,10 +119,20 @@ export function OutreachPanel({ onOpenPage }) {
             {prospect.review_note ? <p className="outreach-review-note"><span>Review note</span>{prospect.review_note}</p> : null}
             <div className="outreach-prospect-meta">{safeUrl(prospect.source_url) ? <a href={safeUrl(prospect.source_url)} target="_blank" rel="noopener noreferrer">View source <ExternalLink size={12} /></a> : null}<span>Added {formatDate(prospect.discovered_at || prospect.created_at)}</span></div>
           </div>
-          <div className="outreach-review-actions">{prospect.status === 'pending' ? <><button type="button" className="graph-button primary" disabled={Boolean(busy) || !prospect.person} onClick={() => openEditor({ type: 'review', record: prospect, status: 'qualified' })}><Check size={15} />Qualify</button><button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect, status: 'rejected' })}><X size={15} />Not a fit</button></> : <button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect, status: 'pending' })}><RotateCcw size={15} />Review again</button>}</div>
+          <div className="outreach-review-actions">{prospect.status === 'qualified' ? <>
+            <button type="button" className="graph-button primary" disabled={!prospect.person || audiences.find(audience => audience.id === prospect.audience_id)?.status !== 'active'} onClick={() => openEditor({ type: 'prepare', record: prospect })}>Prepare message</button>
+            {(data?.messages || []).some(message => message.page_slug === prospect.page_slug) ? <button type="button" className="outreach-text-button" onClick={() => setTab('activity')}>View contact history</button> : null}
+          </> : null}{prospect.status === 'pending' ? <><button type="button" className="graph-button primary" disabled={Boolean(busy) || !prospect.person} onClick={() => openEditor({ type: 'review', record: prospect, status: 'qualified' })}><Check size={15} />Qualify</button><button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect, status: 'rejected' })}><X size={15} />Not a fit</button></> : <button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect, status: 'pending' })}><RotateCcw size={15} />Review again</button>}</div>
         </article>)}</div> : <EmptyState title={prospects.length ? 'No prospects match these filters' : 'Your review queue is clear'} description={prospects.length ? 'Try another audience or review status.' : 'Add a person to an audience with evidence of why they fit.'} action={prospects.length ? <button type="button" className="graph-button" onClick={() => { setQuery(''); setAudienceFilter('all'); setStatusFilter('all'); }}>Clear filters</button> : null} />}
       </> : null}
+    </div> : <div id="outreach-panel-activity" role="tabpanel" aria-labelledby="outreach-tab-activity" className="outreach-view">
+      {loading && !data ? <LoadingCards /> : data ? <OutreachActivity messages={data.messages || []} audiences={audiences} onOpenPage={onOpenPage} onRecordSent={record => openEditor({ type: 'sent', record })} onReview={record => openEditor({ type: 'response', record })} onCancel={record => openEditor({ type: 'cancel-draft', record })} /> : null}
     </div>}
+    {editor?.type === 'template' ? <TemplateEditor audience={editor.audience} record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
+    {editor?.type === 'prepare' ? <PrepareMessageEditor prospect={editor.record} templates={data?.templates || []} messages={data?.messages || []} onClose={closeEditor} onSaved={next => { saved(next); setTab('activity'); }} onActivity={() => { closeEditor(); setTab('activity'); }} opener={opener} /> : null}
+    {editor?.type === 'sent' ? <SentMessageEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
+    {editor?.type === 'response' ? <ResponseEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
+    {editor?.type === 'cancel-draft' ? <CancelDraftEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'audience' ? <AudienceEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'prospect' ? <ProspectEditor audiences={audiences.filter(audience => audience.status === 'active')} initialAudience={audienceFilter === 'all' ? '' : audienceFilter} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
     {editor?.type === 'review' ? <ReviewEditor record={editor.record} status={editor.status} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
@@ -155,7 +152,7 @@ function AudienceEditor({ record, onClose, onSaved, onReloaded, opener }) {
       <Field label="Looking for"><textarea rows={3} maxLength={8000} placeholder="Roles, locations, industries and other qualifying criteria" value={values.inclusion_criteria} disabled={saving} onChange={event => change('inclusion_criteria', event.target.value)} /></Field>
       <Field label="Exclude"><textarea rows={2} maxLength={8000} placeholder="People or organizations outside this audience" value={values.exclusion_criteria} disabled={saving} onChange={event => change('exclusion_criteria', event.target.value)} /></Field>
       <Field label="Reason to connect"><textarea rows={2} maxLength={8000} placeholder="Relevant interests, opportunities or useful knowledge to share" value={values.relevance} disabled={saving} onChange={event => change('relevance', event.target.value)} /></Field>
-      <div className="outreach-form-row"><Field label="Status"><Select aria-label="Audience status" value={values.status} disabled={saving} onValueChange={value => change('status', value)} options={[{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }]} /></Field><div className="outreach-channel"><span>Channel</span><strong>LinkedIn</strong></div></div>
+      <div className="outreach-form-row"><Field label="Status"><Select aria-label="Audience status" value={values.status} disabled={saving} onValueChange={value => change('status', value)} options={[{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }]} /></Field><div className="outreach-channel"><span>Default channel</span><strong>LinkedIn</strong></div></div>
       <EditorFooter error={error} saving={saving} conflict={conflict} onReload={record ? reload : undefined} notice={notice} label={record ? 'Save changes' : 'Create audience'} />
     </form>
   </Editor>;
@@ -208,57 +205,5 @@ function ReviewEditor({ record, status, onClose, onSaved, onReloaded, opener }) 
   </Editor>;
 }
 
-function useSubmit(onSaved) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [conflict, setConflict] = useState(false);
-  const [notice, setNotice] = useState('');
-  const savingRef = useRef(false);
-  async function submit(path, values) {
-    if (savingRef.current || conflict) return;
-    savingRef.current = true; setSaving(true); setError(''); setNotice('');
-    try { onSaved(await request(path, values)); }
-    catch (cause) { setError(cause.message); setConflict(cause.status === 409 && values.expected_revision !== undefined); }
-    finally { savingRef.current = false; setSaving(false); }
-  }
-  async function reloadLatest(collection, id, apply, onReloaded) {
-    if (savingRef.current) return;
-    savingRef.current = true; setSaving(true); setError(''); setNotice('');
-    try {
-      const next = await request();
-      const latest = next[collection]?.find(item => item.id === id);
-      if (!latest) throw new Error('This record is no longer available. Close the editor and refresh.');
-      apply(latest);
-      onReloaded?.(next);
-      setConflict(false);
-      setNotice('Latest saved version loaded. Review it before saving.');
-    } catch (cause) { setError(cause.message); }
-    finally { savingRef.current = false; setSaving(false); }
-  }
-  return { saving, error, submit, savingRef, conflict, reloadLatest, notice };
-}
-
-function Editor({ title, description, saving, savingRef, onClose, opener, children }) {
-  return <Dialog.Root open onOpenChange={open => { if (!open && !savingRef.current) onClose(); }}>
-    <Dialog.Portal container={document.querySelector('.page-shell') || document.body}>
-      <Dialog.Overlay className="outreach-modal-backdrop" />
-      <Dialog.Content className="outreach-modal" onPointerDownOutside={event => event.preventDefault()} onEscapeKeyDown={event => { if (savingRef.current) event.preventDefault(); }} onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const target = opener.current?.isConnected ? opener.current : document.querySelector('.outreach-tabs [aria-selected="true"]'); target?.focus(); }); }}>
-        <div className="outreach-modal-head"><Dialog.Title>{title}</Dialog.Title><Dialog.Close className="graph-button outreach-icon-button" disabled={saving} aria-label="Close dialog"><X size={18} /></Dialog.Close></div>
-        <Dialog.Description className="outreach-modal-description">{description}</Dialog.Description>
-        {children}
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>;
-}
-function EditorFooter({ saving, error, disabled, label, conflict = false, onReload, notice }) {
-  return <>{error ? <p className="outreach-inline-error" role="alert">{error}</p> : null}
-    {conflict && onReload ? <div className="outreach-conflict"><p>Your draft is kept. Reloading replaces it with the latest saved version.</p><button type="button" className="graph-button" disabled={saving} onClick={onReload}><RotateCcw size={14} />Reload latest</button></div> : null}
-    {notice ? <p className="meta" role="status">{notice}</p> : null}
-    <div className="outreach-modal-footer"><Dialog.Close asChild><button type="button" className="graph-button" disabled={saving}>Cancel</button></Dialog.Close><button type="submit" className="graph-button primary" disabled={saving || disabled || conflict}>{saving ? 'Saving…' : label}</button></div></>;
-}
-
-function Field({ label, children }) { return <label className="outreach-field"><span>{label}</span>{children}</label>; }
 function EmptyState({ title, description, action }) { return <div className="outreach-empty"><Users size={24} aria-hidden="true" /><h2>{title}</h2><p>{description}</p>{action}</div>; }
 function LoadingCards() { return <div className="outreach-loading" role="status" aria-label="Loading outreach"><div /><div /><div /></div>; }
-function safeUrl(value) { try { const url = new URL(value); return ['https:', 'http:'].includes(url.protocol) ? url.href : null; } catch { return null; } }
-function formatDate(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? 'date unavailable' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
