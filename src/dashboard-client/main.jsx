@@ -277,6 +277,7 @@ function DashboardApp() {
   const [themeMode, setThemeMode] = useState('auto');
   const [prefersDark, setPrefersDark] = useState(false);
   const [preview, setPreview] = useState(null);
+  const [overlaySidecarContainer, setOverlaySidecarContainer] = useState(null);
   const [sidecarWidth, setSidecarWidth] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('bigbrain:sidecar-width'));
@@ -341,6 +342,11 @@ function DashboardApp() {
       window.removeEventListener('pointercancel', stopResize);
     };
   }, [sidecarResizing]);
+
+  function openOverlaySidecar(next) {
+    previewRequestRef.current += 1;
+    setPreview(next);
+  }
 
   function startSidecarResize(event) {
     if (event.button !== 0) return;
@@ -891,6 +897,9 @@ function DashboardApp() {
       activeView={view}
       onActiveViewChange={setView}
       onOpenPage={openPageBySlug}
+      onOpenSidecar={openOverlaySidecar}
+      sidecarPreview={preview}
+      sidecarContainer={overlaySidecarContainer}
       onBeforeToggle={() => {
         setHealthOpen(false);
         setSettingsOpen(false);
@@ -1111,6 +1120,7 @@ function DashboardApp() {
 
         <PageSidecar
           preview={preview}
+          overlayContainerRef={setOverlaySidecarContainer}
           onResizeStart={startSidecarResize}
           onClose={clearGraphFocus}
           onRelativeLinkClick={openPreview}
@@ -2434,7 +2444,7 @@ function AssigneePills({ assignees, invalidAssignees }) {
 }
 
 
-function PageSidecar({ preview, onClose, onRelativeLinkClick, onRawLinkClick, onPageOpen, onVisibilityChange, onResizeStart }) {
+function PageSidecar({ preview, overlayContainerRef, onClose, onRelativeLinkClick, onRawLinkClick, onPageOpen, onVisibilityChange, onResizeStart }) {
   const pathLabel = preview?.path || preview?.slug || preview?.href || '';
   const visibility = preview?.visibility === 'public' ? 'public' : 'internal';
   const isPublic = visibility === 'public';
@@ -2509,6 +2519,7 @@ function PageSidecar({ preview, onClose, onRelativeLinkClick, onRawLinkClick, on
         </div>
 
         <div className="sidecar-body">
+          <div ref={overlayContainerRef} hidden={preview?.status !== 'overlay'} />
           {preview?.status === 'loading' && <div className="empty-copy">Loading page…</div>}
           {preview?.status === 'error' && <div className="empty-copy">{preview.message}</div>}
           {preview?.status === 'ready' ? (

@@ -49,7 +49,7 @@ Keep the saved star toggle visible on collapsed cards as a separate icon button
 that does not expand the card; expose its pressed state and accessible name.
 Cards show name, prospect count and a shared small star icon button on one title
 row, with the description below. Clicking a card opens criteria, templates and
-management actions in a side panel. Keep the list height stable; star actions
+management actions in the shared page sidecar. Keep the list height stable; star actions
 do not open the panel. Escape or the close button dismisses the panel.
 Keep title, tabs, view filters and the add action in one compact header, wrapping
 only when the available width requires it. Omit standalone Feedback and Refresh
@@ -357,4 +357,4 @@ occurs. List/kanban layout and selection remain client state; callers express an
 export selection explicitly. Use ordinary canonical page creation tools to create
 new deals or introductions, then read the overlay for their current snapshots.
 
-Audience cards show a Priority, Active or Paused status beside the title. The side panel and audience editor use the shared status selector. Priority audiences are eligible for prospecting and message preparation, like Active audiences. Starring remains an independent list preference.
+Audience cards show a Priority, Active or Paused status beside the title. Each card, the shared sidecar and the audience editor offer the shared status selector. Priority audiences are eligible for prospecting and message preparation, like Active audiences. Starring remains an independent list preference.

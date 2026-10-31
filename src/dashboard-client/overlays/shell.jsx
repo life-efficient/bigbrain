@@ -16,6 +16,7 @@ export function OverlaysController({
   activeView,
   onActiveViewChange,
   onOpenPage,
+  onOpenSidecar, sidecarPreview, sidecarContainer,
   onBeforeToggle,
   children,
 }) {
@@ -156,6 +157,7 @@ export function OverlaysController({
       activeView={activeView}
       enabledOverlays={enabledOverlays}
       onOpenPage={onOpenPage}
+      onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer}
     />
   );
 
@@ -192,9 +194,9 @@ function OverlayLauncher({ brainName, basePath, actionError, onOpen }) {
   );
 }
 
-function OverlayOutlet({ activeView, enabledOverlays, onOpenPage }) {
+function OverlayOutlet({ activeView, enabledOverlays, onOpenPage, onOpenSidecar, sidecarPreview, sidecarContainer }) {
   if (!enabledOverlays.includes(activeView)) return null;
-  if (activeView === 'outreach') return <OutreachPanel onOpenPage={onOpenPage} />;
+  if (activeView === 'outreach') return <OutreachPanel onOpenPage={onOpenPage} onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} />;
   if (activeView === 'deals') return <DealsPanel onOpenPage={onOpenPage} />;
   if (activeView === 'keep-in-touch') return <KeepInTouchPanel onOpenPerson={onOpenPage} />;
   if (activeView === 'comprehension') return <ComprehensionPanel onOpenPage={onOpenPage} />;

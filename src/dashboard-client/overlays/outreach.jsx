@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ExternalLink, History, MessageSquare, Pencil, Plus, RotateCcw, Search, Star, Users, X } from 'lucide-react';
 import { IconButton } from '../components/icon-button.jsx';
@@ -12,10 +13,9 @@ const STATUS_LABELS = { pending: 'Pending review', qualified: 'Qualified', rejec
 const OUTREACH_TABS = [['audiences', 'Audiences'], ['queue', 'Review queue'], ['people', 'People'], ['organizations', 'Organizations'], ['activity', 'Activity']];
 const AUDIENCE_STATUSES = [{ value: 'priority', label: 'Priority' }, { value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }];
 const audienceIsActive = audience => ['active', 'priority'].includes(audience?.status);
-const audienceStatusLabel = status => AUDIENCE_STATUSES.find(option => option.value === status)?.label || status;
 const emptyAudience = { name: '', description: '', inclusion_criteria: '', exclusion_criteria: '', relevance: '', channel: 'linkedin', status: 'active' };
 
-export function OutreachPanel({ onOpenPage }) {
+export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidecarContainer }) {
   const [data, setData] = useState(null);
   const [filterContainer, setFilterContainer] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -25,11 +25,11 @@ export function OutreachPanel({ onOpenPage }) {
   const [audienceFilter, setAudienceFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('pending');
   const [editor, setEditor] = useState(null);
-  const [selectedAudienceId, setSelectedAudienceId] = useState(null);
+  const selectedAudienceId = sidecarPreview?.kind === 'outreach-audience' ? sidecarPreview.audienceId : null;
+  useEffect(() => { if (tab !== 'audiences' && selectedAudienceId) onOpenSidecar(null); }, [tab, selectedAudienceId]);
   const audienceOpener = useRef(null);
-  const audienceClose = useRef(null);
-  useEffect(() => { if (selectedAudienceId) audienceClose.current?.querySelector('button')?.focus(); }, [selectedAudienceId]);
-  function closeAudience() { setSelectedAudienceId(null); requestAnimationFrame(() => audienceOpener.current?.focus()); }
+  useEffect(() => { if (selectedAudienceId) document.querySelector('.sidecar-close-button')?.focus(); else audienceOpener.current?.focus(); }, [selectedAudienceId]);
+  function closeAudience() { onOpenSidecar(null); requestAnimationFrame(() => audienceOpener.current?.focus()); }
   const [busy, setBusy] = useState('');
   const busyRef = useRef(false);
   const opener = useRef(null);
@@ -117,33 +117,32 @@ export function OutreachPanel({ onOpenPage }) {
     {tab === 'audiences' ? <div id="outreach-panel-audiences" role="tabpanel" aria-labelledby="outreach-tab-audiences" className="outreach-view">
       {loading && !data ? <LoadingCards /> : data ? <>
         <div className="outreach-section-meta"><span>{audiences.length} {audiences.length === 1 ? 'audience' : 'audiences'}</span><span>{audiences.filter(audienceIsActive).length} active</span></div>
-        {audiences.length ? <div className={`outreach-audience-browser ${selectedAudienceId ? 'has-selection' : ''}`}><div className="outreach-audiences">{audiences.map(audience => {
+        {audiences.length ? <div className="outreach-audience-browser"><div className="outreach-audiences">{audiences.map(audience => {
           const count = prospects.filter(prospect => prospect.audience_id === audience.id).length;
           return <article className={`outreach-audience outreach-audience-card ${selectedAudienceId === audience.id ? 'selected' : ''}`} key={audience.id}>
-            <div className="outreach-audience-title-row"><button type="button" className="outreach-audience-open outreach-person-link" aria-expanded={selectedAudienceId === audience.id} aria-controls="outreach-audience-panel" onClick={event => { audienceOpener.current = event.currentTarget; setSelectedAudienceId(audience.id); }}>{audience.name}</button>
-              <span className={`outreach-status ${audience.status}`}>{audienceStatusLabel(audience.status)}</span>
+            <div className="outreach-audience-title-row"><button type="button" className="outreach-audience-open outreach-person-link" aria-expanded={selectedAudienceId === audience.id} aria-controls="outreach-audience-panel" onClick={event => { audienceOpener.current = event.currentTarget; onOpenSidecar({ status: 'overlay', kind: 'outreach-audience', audienceId: audience.id, title: audience.name }); }}>{audience.name}</button>
+              <div className="outreach-audience-card-status"><Select aria-label={`Status for ${audience.name}`} value={audience.status} disabled={Boolean(busy)} onValueChange={status => setAudienceStatus(audience, status)} options={AUDIENCE_STATUSES} /></div>
               <span className="outreach-audience-count">{count} {count === 1 ? 'prospect' : 'prospects'}</span>
               <IconButton className="outreach-audience-star" aria-label={`${audience.starred ? 'Unstar' : 'Star'} ${audience.name}`} title={audience.starred ? 'Unstar audience' : 'Star audience'} aria-pressed={Boolean(audience.starred)} disabled={Boolean(busy)} onClick={() => toggleStar(audience)}><Star size={13} fill={audience.starred ? 'currentColor' : 'none'} /></IconButton>
             </div><p className="outreach-description">{audience.description}</p>
           </article>;
         })}</div>{(() => {
           const audience = audiences.find(item => item.id === selectedAudienceId);
-          if (!audience) return null;
+          if (!audience || !sidecarContainer) return null;
           const matches = prospects.filter(prospect => prospect.audience_id === audience.id);
           const awaiting = matches.filter(prospect => prospect.status === 'pending').length;
-          return <aside id="outreach-audience-panel" className="outreach-audience-panel" aria-label={`${audience.name} details`} onKeyDown={event => { if (event.key === 'Escape' && !editor) { event.stopPropagation(); closeAudience(); } }}>
-            <div className="outreach-card-heading"><h2>{audience.name}</h2><span ref={audienceClose} tabIndex={-1}><IconButton aria-label="Close audience details" title="Close" onClick={closeAudience}><X size={15} /></IconButton></span></div>
+          return createPortal(<div id="outreach-audience-panel" className="outreach-audience-panel" aria-label={`${audience.name} details`} onKeyDown={event => { if (event.key === 'Escape' && !editor) { event.stopPropagation(); closeAudience(); } }}>
             <p className="outreach-description">{audience.description}</p>
             <div className="outreach-audience-details">
             <div className="outreach-card-heading"><Select aria-label="Audience status" value={audience.status} disabled={Boolean(busy)} onValueChange={status => setAudienceStatus(audience, status)} options={AUDIENCE_STATUSES} /><span className="meta">{[...new Set((data?.templates || []).filter(template => template.audience_id === audience.id).map(template => template.channel))].map(channelLabel).join(' · ') || channelLabel(audience.channel)}</span></div>
             <dl className="outreach-criteria">{audience.inclusion_criteria ? <><dt>Looking for</dt><dd><AnnotatedText type="audience" record={audience} field="inclusion_criteria" text={audience.inclusion_criteria} label={`Criteria: ${audience.name}`} className="outreach-fit" /></dd></> : null}{audience.exclusion_criteria ? <><dt>Exclude</dt><dd><AnnotatedText type="audience" record={audience} field="exclusion_criteria" text={audience.exclusion_criteria} label={`Exclusions: ${audience.name}`} className="outreach-fit" /></dd></> : null}{audience.relevance ? <><dt>Reason to connect</dt><dd><AnnotatedText type="audience" record={audience} field="relevance" text={audience.relevance} label={`Reason to connect: ${audience.name}`} className="outreach-fit" /></dd></> : null}</dl>
             <AudienceTemplates audience={audience} templates={data?.templates || []} stats={data?.template_stats || []} onEdit={record => openEditor({ type: 'template', audience, record })} onCreate={() => openEditor({ type: 'template', audience })} onUpdated={refreshed} />
-            <div className="outreach-card-footer"><button type="button" className="outreach-text-button" onClick={() => { setAudienceFilter(audience.id); setStatusFilter('all'); setQuery(''); setTab('queue'); setSelectedAudienceId(null); }}>{matches.length} prospects <span>· {awaiting} to review</span></button>
+            <div className="outreach-card-footer"><button type="button" className="outreach-text-button" onClick={() => { setAudienceFilter(audience.id); setStatusFilter('all'); setQuery(''); setTab('queue'); onOpenSidecar(null); }}>{matches.length} prospects <span>· {awaiting} to review</span></button>
               <div className="outreach-card-actions"><button type="button" className="graph-button outreach-icon-button" title="Edit audience" aria-label={`Edit ${audience.name}`} disabled={Boolean(busy)} onClick={() => openEditor({ type: 'audience', record: audience })}><Pencil size={15} /></button>
 </div>
             </div>
             </div>
-          </aside>;
+          </div>, sidecarContainer);
         })()}</div> : <EmptyState title="Define your first audience" description="Describe the people you want to connect with and what makes them a good fit." action={<button type="button" className="graph-button" onClick={() => openEditor({ type: 'audience' })}><Plus size={16} />New audience</button>} />}
       </> : null}
     </div> : tab === 'queue' ? <div id="outreach-panel-queue" role="tabpanel" aria-labelledby="outreach-tab-queue" className="outreach-view">
