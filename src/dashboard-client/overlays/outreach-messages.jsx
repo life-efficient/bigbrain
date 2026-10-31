@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Check, ExternalLink, FileText, Pause, Pencil, Play, Plus, Search, X } from 'lucide-react';
+import { Check, ExternalLink, FileText, Pause, Pencil, Play, Plus, X } from 'lucide-react';
 import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, HeaderFilters, Field, useSubmit, request, safeUrl } from './outreach-controls.jsx';
 
@@ -85,14 +85,12 @@ export function PrepareMessageEditor({ prospect, templates, messages, onClose, o
 export function OutreachActivity({ filterContainer, messages, audiences, onOpenPage, onRecordSent, onReview, onCancel }) {
   const [filter, setFilter] = useState('all');
   const [audience, setAudience] = useState('all');
-  const [query, setQuery] = useState('');
   const filtered = useMemo(() => messages.filter(message => (
     (audience === 'all' || message.audience_id === audience)
     && (filter === 'all' || (filter === 'unchecked' ? message.status === 'sent' && message.response_status === 'unchecked' : message.status === filter))
-    && `${message.person?.title || message.page_slug} ${message.template_name || ''} ${message.message || ''}`.toLowerCase().includes(query.trim().toLowerCase())
-  )).sort((a, b) => String(b.created_at || b.sent_at || '').localeCompare(String(a.created_at || a.sent_at || ''))), [messages, audience, filter, query]);
+  )).sort((a, b) => String(b.created_at || b.sent_at || '').localeCompare(String(a.created_at || a.sent_at || ''))), [messages, audience, filter]);
   return <>
-    <HeaderFilters container={filterContainer}><div className="outreach-filters"><div className="outreach-search"><Search size={15} /><input type="search" aria-label="Search activity" placeholder="Search activity" value={query} onChange={event => setQuery(event.target.value)} /></div>
+    <HeaderFilters container={filterContainer}><div className="outreach-filters">
       <Select aria-label="Activity audience" value={audience} onValueChange={setAudience} options={[{ value: 'all', label: 'All audiences' }, ...audiences.map(item => ({ value: item.id, label: item.name }))]} />
       <Select aria-label="Activity status" value={filter} onValueChange={setFilter} options={[{ value: 'all', label: 'All activity' }, { value: 'draft', label: 'Drafts' }, { value: 'unchecked', label: 'Awaiting review' }, { value: 'sent', label: 'Sent' }]} />
     </div></HeaderFilters>

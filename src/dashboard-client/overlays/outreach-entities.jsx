@@ -1,16 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, Pencil, Search, Users } from 'lucide-react';
-import { Editor, EditorFooter, HeaderFilters, Field, request, safeUrl, useSubmit } from './outreach-controls.jsx';
+import { Building2, Pencil, Users } from 'lucide-react';
+import { Editor, EditorFooter, Field, request, safeUrl, useSubmit } from './outreach-controls.jsx';
 
 export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onEditAffiliation }) {
-  const [query, setQuery] = useState('');
   const isPeople = type === 'people';
   const rows = data?.[type] || [];
-  const filtered = rows.filter(row => [row.page?.title, row.page?.summary, row.page_slug,
-    ...(row.organizations || []).map(org => org?.title), ...(row.people || []).map(person => person.page?.title)]
-    .filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered = rows;
   return <>
-    <HeaderFilters container={filterContainer}><div className="outreach-filters"><div className="outreach-search"><Search size={15} /><input type="search" aria-label={`Search ${type}`} placeholder={`Search ${type}`} value={query} onChange={event => setQuery(event.target.value)} /></div></div></HeaderFilters>
     <div className="outreach-section-meta"><span>{filtered.length} {isPeople ? 'people' : filtered.length === 1 ? 'organization' : 'organizations'}</span></div>
     {filtered.length ? <div className="outreach-directory">{filtered.map(row => <article className="outreach-entity" key={row.page_slug}>
       <div className="outreach-card-heading"><h2><PageLink page={row.page} slug={row.page_slug} onOpenPage={onOpenPage} /></h2>{isPeople && row.page ? <button type="button" className="graph-button outreach-icon-button" aria-label={`Manage organizations for ${row.page.title}`} title="Manage organizations" onClick={() => onEditAffiliation(row)}><Pencil size={15} /></button> : null}</div>

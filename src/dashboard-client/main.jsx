@@ -932,7 +932,7 @@ function DashboardApp() {
               ))}
               {menu}
             </div>
-            <DashboardSearch nodes={searchableNodes} onSelectPage={focusGraphNode} />
+            {view !== 'outreach' ? <DashboardSearch nodes={searchableNodes} onSelectPage={focusGraphNode} /> : null}
             <div className="topline-actions">
               {demoMode ? <span className="demo-mode-badge">Demo mode</span> : null}
               <div className="settings-menu" ref={settingsMenuRef}>

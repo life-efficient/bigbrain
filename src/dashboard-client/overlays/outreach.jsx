@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ExternalLink, History, MessageSquare, Pencil, Plus, RotateCcw, Search, Star, Users, X } from 'lucide-react';
+import { Check, ExternalLink, History, MessageSquare, Pencil, Plus, RotateCcw, Star, Users, X } from 'lucide-react';
 import { IconButton } from '../components/icon-button.jsx';
 import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, HeaderFilters, Field, useSubmit, request, safeUrl, formatDate } from './outreach-controls.jsx';
@@ -21,7 +21,6 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('audiences');
-  const [query, setQuery] = useState('');
   const [audienceFilter, setAudienceFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('pending');
   const [editor, setEditor] = useState(null);
@@ -90,8 +89,7 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
   const filtered = useMemo(() => prospects.filter(prospect => (
     (audienceFilter === 'all' || prospect.audience_id === audienceFilter)
     && (statusFilter === 'all' || prospect.status === statusFilter)
-    && `${prospect.person?.title || prospect.page_slug} ${prospect.fit_reason} ${prospect.audience_name}`.toLowerCase().includes(query.trim().toLowerCase())
-  )), [prospects, audienceFilter, statusFilter, query]);
+  )), [prospects, audienceFilter, statusFilter]);
   const pending = prospects.filter(prospect => prospect.status === 'pending').length;
   const audienceOptions = audiences.map(audience => ({ value: audience.id, label: audience.name }));
 
@@ -137,7 +135,7 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
             <div className="outreach-card-heading"><Select className="outreach-audience-status-select" aria-label="Audience status" value={audience.status} disabled={Boolean(busy)} onValueChange={status => setAudienceStatus(audience, status)} options={AUDIENCE_STATUSES} /><span className="meta">{[...new Set((data?.templates || []).filter(template => template.audience_id === audience.id).map(template => template.channel))].map(channelLabel).join(' · ') || channelLabel(audience.channel)}</span></div>
             <dl className="outreach-criteria">{audience.inclusion_criteria ? <><dt>Looking for</dt><dd><AnnotatedText type="audience" record={audience} field="inclusion_criteria" text={audience.inclusion_criteria} label={`Criteria: ${audience.name}`} className="outreach-fit" /></dd></> : null}{audience.exclusion_criteria ? <><dt>Exclude</dt><dd><AnnotatedText type="audience" record={audience} field="exclusion_criteria" text={audience.exclusion_criteria} label={`Exclusions: ${audience.name}`} className="outreach-fit" /></dd></> : null}{audience.relevance ? <><dt>Reason to connect</dt><dd><AnnotatedText type="audience" record={audience} field="relevance" text={audience.relevance} label={`Reason to connect: ${audience.name}`} className="outreach-fit" /></dd></> : null}</dl>
             <AudienceTemplates audience={audience} templates={data?.templates || []} stats={data?.template_stats || []} onEdit={record => openEditor({ type: 'template', audience, record })} onCreate={() => openEditor({ type: 'template', audience })} onUpdated={refreshed} />
-            <div className="outreach-card-footer"><button type="button" className="outreach-text-button" onClick={() => { setAudienceFilter(audience.id); setStatusFilter('all'); setQuery(''); setTab('queue'); onOpenSidecar(null); }}>{matches.length} prospects <span>· {awaiting} to review</span></button>
+            <div className="outreach-card-footer"><button type="button" className="outreach-text-button" onClick={() => { setAudienceFilter(audience.id); setStatusFilter('all'); setTab('queue'); onOpenSidecar(null); }}>{matches.length} prospects <span>· {awaiting} to review</span></button>
               <div className="outreach-card-actions"><button type="button" className="graph-button outreach-icon-button" title="Edit audience" aria-label={`Edit ${audience.name}`} disabled={Boolean(busy)} onClick={() => openEditor({ type: 'audience', record: audience })}><Pencil size={15} /></button>
 </div>
             </div>
@@ -146,7 +144,7 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
         })()}</div> : <EmptyState title="Define your first audience" description="Describe the people you want to connect with and what makes them a good fit." action={<button type="button" className="graph-button" onClick={() => openEditor({ type: 'audience' })}><Plus size={16} />New audience</button>} />}
       </> : null}
     </div> : tab === 'queue' ? <div id="outreach-panel-queue" role="tabpanel" aria-labelledby="outreach-tab-queue" className="outreach-view">
-      <HeaderFilters container={filterContainer}><div className="outreach-filters"><div className="outreach-search"><Search size={15} /><input type="search" aria-label="Search prospects" placeholder="Search prospects" value={query} onChange={event => setQuery(event.target.value)} /></div>
+      <HeaderFilters container={filterContainer}><div className="outreach-filters">
         <Select aria-label="Filter by audience" value={audienceFilter} onValueChange={setAudienceFilter} options={[{ value: 'all', label: 'All audiences' }, ...audienceOptions]} />
         <Select aria-label="Filter by review status" value={statusFilter} onValueChange={setStatusFilter} options={[{ value: 'pending', label: 'Pending review' }, { value: 'qualified', label: 'Qualified' }, { value: 'rejected', label: 'Not a fit' }, { value: 'all', label: 'All statuses' }]} />
       </div></HeaderFilters>
@@ -166,7 +164,7 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
             <div className="outreach-prospect-meta">{safeUrl(prospect.source_url) ? <a href={safeUrl(prospect.source_url)} target="_blank" rel="noopener noreferrer">View source <ExternalLink size={12} /></a> : null}<span>Added {formatDate(prospect.discovered_at || prospect.created_at)}</span></div>
           </div>
 
-        </article>)}</div> : <EmptyState title={prospects.length ? 'No prospects match these filters' : 'Your review queue is clear'} description={prospects.length ? 'Try another audience or review status.' : 'Add a person to an audience with evidence of why they fit.'} action={prospects.length ? <button type="button" className="graph-button" onClick={() => { setQuery(''); setAudienceFilter('all'); setStatusFilter('all'); }}>Clear filters</button> : null} />}
+        </article>)}</div> : <EmptyState title={prospects.length ? 'No prospects match these filters' : 'Your review queue is clear'} description={prospects.length ? 'Try another audience or review status.' : 'Add a person to an audience with evidence of why they fit.'} action={prospects.length ? <button type="button" className="graph-button" onClick={() => { setAudienceFilter('all'); setStatusFilter('all'); }}>Clear filters</button> : null} />}
       </> : null}
     </div> : tab === 'people' || tab === 'organizations' ? <div id={`outreach-panel-${tab}`} role="tabpanel" aria-labelledby={`outreach-tab-${tab}`} className="outreach-view">
       {loading && !data ? <LoadingCards /> : data ? <OutreachDirectory filterContainer={filterContainer} key={tab} type={tab} data={data} onOpenPage={onOpenPage} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /> : null}
