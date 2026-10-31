@@ -75,30 +75,30 @@ export function PrepareMessageEditor({ prospect, templates, messages, onClose, o
       <ApplicableFeedback defaultOpen items={prospect.applicable_feedback || []} />
       <Field label="Channel"><Select aria-label="Message channel" value={channel} onValueChange={setChannel} options={CHANNELS} disabled={saving || attempted} /></Field>
       <p className="meta">{matching.length ? `${matching.length} active ${matching.length === 1 ? 'template' : 'templates'} available. One will be sampled for this draft.` : 'Add an active template for this channel before preparing a message.'}</p>
-      {existing.length ? <div className="outreach-conflict"><p>{existing.some(message => message.status === 'sent') ? 'A message has already been recorded for this person on this channel.' : 'A draft already exists for this person on this channel.'}</p><button type="button" className="graph-button" onClick={onActivity}>View activity</button></div> : null}
+      {existing.length ? <div className="outreach-conflict"><p>{existing.some(message => message.status === 'sent') ? 'A message has already been recorded for this person on this channel.' : 'A draft already exists for this person on this channel.'}</p><button type="button" className="graph-button" onClick={onActivity}>View messages</button></div> : null}
       <EditorFooter error={error} saving={saving} disabled={!matching.length || Boolean(existing.length)} label="Prepare draft" />
-      {error && !existing.length ? <button type="button" className="outreach-text-button" onClick={onActivity}>View activity</button> : null}
+      {error && !existing.length ? <button type="button" className="outreach-text-button" onClick={onActivity}>View messages</button> : null}
     </form>
   </Editor>;
 }
 
-export function OutreachActivity({ filterContainer, messages, audiences, onOpenPage, onRecordSent, onReview, onCancel }) {
+export function OutreachMessages({ filterContainer, messages, audiences, onOpenPage, onRecordSent, onReview, onCancel }) {
   const [filter, setFilter] = useState('all');
   const [audience, setAudience] = useState('all');
   const filtered = useMemo(() => messages.filter(message => (
     (audience === 'all' || message.audience_id === audience)
-    && (filter === 'all' || (filter === 'unchecked' ? message.status === 'sent' && message.response_status === 'unchecked' : message.status === filter))
+    && (filter === 'all' || (['unchecked', 'no_reply', 'replied'].includes(filter) ? message.status === 'sent' && (message.response_status || 'unchecked') === filter : message.status === filter))
   )).sort((a, b) => String(b.created_at || b.sent_at || '').localeCompare(String(a.created_at || a.sent_at || ''))), [messages, audience, filter]);
   return <>
     <HeaderFilters container={filterContainer}><div className="outreach-filters">
-      <Select aria-label="Activity audience" value={audience} onValueChange={setAudience} options={[{ value: 'all', label: 'All audiences' }, ...audiences.map(item => ({ value: item.id, label: item.name }))]} />
-      <Select aria-label="Activity status" value={filter} onValueChange={setFilter} options={[{ value: 'all', label: 'All activity' }, { value: 'draft', label: 'Drafts' }, { value: 'unchecked', label: 'Awaiting review' }, { value: 'sent', label: 'Sent' }]} />
+      <Select aria-label="Message audience" value={audience} onValueChange={setAudience} options={[{ value: 'all', label: 'All audiences' }, ...audiences.map(item => ({ value: item.id, label: item.name }))]} />
+      <Select aria-label="Message status" value={filter} onValueChange={setFilter} options={[{ value: 'all', label: 'All messages' }, { value: 'draft', label: 'Drafts' }, { value: 'sent', label: 'Sent' }, { value: 'unchecked', label: 'Awaiting response review' }, { value: 'replied', label: 'Responded' }, { value: 'no_reply', label: 'No response' }, { value: 'cancelled', label: 'Cancelled' }]} />
     </div></HeaderFilters>
     <div className="outreach-section-meta"><span>{filtered.length} {filtered.length === 1 ? 'message' : 'messages'}</span></div>
     {filtered.length ? <div className="outreach-message-list">{filtered.map(message => {
       const lastReview = message.reviews?.at(-1);
       return <article className="outreach-message-card" key={message.id}>
-        <div className="outreach-card-heading"><div className="outreach-message-person"><button type="button" className="outreach-person-link" disabled={!message.person} onClick={() => onOpenPage?.(message.page_slug)}>{message.person?.title || message.page_slug}</button><span className="meta">{message.audience_name}</span></div><span className={`outreach-status ${message.response_status === 'replied' ? 'qualified' : ''}`}>{message.status === 'sent' ? RESPONSE_LABELS[message.response_status] || 'Unchecked' : message.status === 'cancelled' ? 'Cancelled' : 'Draft'}</span></div>
+        <div className="outreach-card-heading"><div className="outreach-message-person"><button type="button" className="outreach-person-link" disabled={!message.person} onClick={() => onOpenPage?.(message.page_slug)}>{message.person?.title || message.page_slug}</button><span className="meta">{message.audience_name}</span></div><div className="outreach-review-actions"><span className="outreach-status">{message.status === 'sent' ? 'Sent' : message.status === 'cancelled' ? 'Cancelled' : 'Draft'}</span>{message.status === 'sent' ? <span className={`outreach-status ${message.response_status === 'replied' ? 'qualified' : ''}`}>{message.response_status === 'replied' ? 'Responded' : message.response_status === 'no_reply' ? 'No response' : 'Response unchecked'}</span> : null}</div></div>
         <div className="outreach-prospect-meta"><span>{channelLabel(message.channel)}</span><span>{message.template_name} · v{message.template_revision}</span><span>{message.status === 'sent' ? `Sent ${formatTimestamp(message.sent_at)}` : `Prepared ${formatTimestamp(message.created_at)}`}</span></div>
         <AnnotatedText type="message" record={message} field="message" text={message.message || message.template_body} label={`Message: ${message.person?.title || message.page_slug}`} className="outreach-exact-message" />
         <ApplicableFeedback items={message.applicable_feedback || message.feedback_context || []} />
@@ -107,7 +107,7 @@ export function OutreachActivity({ filterContainer, messages, audiences, onOpenP
         {message.reviews?.length ? <details className="outreach-review-history"><summary>Response history · {message.reviews.length}</summary>{[...message.reviews].reverse().map((review, index) => <div key={review.id || `${review.checked_at}-${index}`}><div className="outreach-card-heading"><strong>{review.outcome === 'unavailable' ? 'Unavailable' : RESPONSE_LABELS[review.outcome] || review.outcome}</strong><span className="meta">{formatTimestamp(review.checked_at)}</span></div>{review.response_text ? <p className="outreach-exact-message">{review.response_text}</p> : null}{review.response_at ? <span className="meta">Replied {formatTimestamp(review.response_at)}</span> : null}{review.notes ? <p className="meta">{review.notes}</p> : null}<MessageLink value={review.evidence_url} label="Review evidence" /></div>)}</details> : null}
         <div className="outreach-message-actions">{message.status === 'draft' ? <><button type="button" className="graph-button" onClick={() => onCancel(message)}>Cancel draft</button><button type="button" className="graph-button primary" onClick={() => onRecordSent(message)}><Check size={15} />Record sent</button></> : message.status === 'sent' ? <button type="button" className="graph-button" onClick={() => onReview(message)}>Review response</button> : null}</div>
       </article>;
-    })}</div> : <div className="outreach-empty"><FileText size={24} /><h2>{messages.length ? 'No matching activity' : 'No messages yet'}</h2><p>{messages.length ? 'Try another audience or status.' : 'Prepare a message from a qualified prospect to start tracking activity.'}</p></div>}
+    })}</div> : <div className="outreach-empty"><FileText size={24} /><h2>{messages.length ? 'No matching messages' : 'No messages yet'}</h2><p>{messages.length ? 'Try another audience or status.' : 'Prepare a message from a qualified prospect to start tracking messages.'}</p></div>}
   </>;
 }
 
@@ -160,7 +160,7 @@ export function CancelDraftEditor({ record, onClose, onSaved, onReloaded, opener
   const [current, setCurrent] = useState(record);
   const { saving, error, submit, savingRef, conflict, reloadLatest, notice } = useSubmit(onSaved);
   const reload = () => reloadLatest('messages', record.id, setCurrent, onReloaded);
-  return <Editor title="Cancel draft" description="The draft stays in activity history. You can prepare another message afterwards." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
+  return <Editor title="Cancel draft" description="The draft stays in message history. You can prepare another message afterwards." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
     <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); submit('/messages/cancel', { id: current.id, expected_revision: current.revision }); }}><p className="meta">{current.person?.title || current.page_slug} · {channelLabel(current.channel)}</p><p className="outreach-exact-message">{current.message}</p><EditorFooter error={error} saving={saving} conflict={conflict} notice={notice} onReload={reload} disabled={current.status !== 'draft'} label="Cancel draft" /></form>
   </Editor>;
 }
