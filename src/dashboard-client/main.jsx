@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Select } from './components/select.jsx';
+import { IconButton } from './components/icon-button.jsx';
 import {
   ArrowLeft,
   ArrowRight,
@@ -2432,17 +2433,6 @@ function AssigneePills({ assignees, invalidAssignees }) {
   );
 }
 
-function IconButton({ className = '', children, style, ...props }) {
-  const ghostStyle = {
-    appearance: 'none',
-    WebkitAppearance: 'none',
-    background: 'transparent',
-    backgroundImage: 'none',
-    border: 0,
-    boxShadow: 'none',
-  };
-  return <button type="button" className={`icon-button-ghost ${className}`.trim()} style={{ ...style, ...ghostStyle }} {...props}>{children}</button>;
-}
 
 function PageSidecar({ preview, onClose, onRelativeLinkClick, onRawLinkClick, onPageOpen, onVisibilityChange, onResizeStart }) {
   const pathLabel = preview?.path || preview?.slug || preview?.href || '';
