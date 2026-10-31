@@ -103,6 +103,26 @@ reviewed sent messages, with no rate when that denominator is zero. Do not label
 one variant a winner or count unchecked contacts as nonresponses. These are
 observational counts, not a controlled experiment or a fixed-window comparison.
 
+### Reuse and writing feedback
+
+New templates can copy a template from another audience into editable fields.
+Copies have independent identities and revisions. Show the source template's
+active feedback while adapting the copy, alongside the destination audience's
+feedback, without permanently transferring that feedback to the new template.
+
+Text selection on audience criteria, prospect profiles, template bodies and
+messages opens a feedback side panel. Provide a keyboard-accessible whole-text
+alternative. Persist the exact quote, offsets, complete text snapshot, target
+revision and private feedback. Reject stale text rather than attaching notes to
+the wrong passage. Preserve unfinished notes when closing the panel or selecting
+another passage. Feedback can be resolved and reopened.
+
+Relevant active feedback appears when editing templates and preparing messages.
+Each sampled draft also retains its writing-feedback snapshot. Keep annotations
+separate from outbound text and canonical person content; never append private
+guidance to a message. Profile feedback follows the person, template feedback
+follows its template, and audience or message feedback applies to that audience.
+
 ## Deals
 
 The Deals overlay is available at `/overlays/deals` and has two views:
