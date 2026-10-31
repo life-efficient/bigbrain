@@ -14,9 +14,9 @@ async function request(path = '', input) {
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(response.status === 409
-      ? 'This record changed elsewhere. Your draft is kept. Close the editor and refresh before trying again.'
-      : body.error || 'Unable to save changes. Please try again.');
+    const error = new Error(body.error || (response.status === 409
+      ? 'This record changed elsewhere. Reload the latest version before saving.'
+      : 'Unable to save changes. Please try again.'));
     error.status = response.status;
     throw error;
   }
@@ -53,7 +53,8 @@ export function OutreachPanel({ onOpenPage }) {
     setEditor(value);
   }
   function closeEditor() { setEditor(null); }
-  function saved(next) { requestSequence.current += 1; setData(next); setError(''); setLoading(false); closeEditor(); }
+  function refreshed(next) { requestSequence.current += 1; setData(next); setError(''); setLoading(false); }
+  function saved(next) { refreshed(next); closeEditor(); }
 
   async function toggleAudience(audience) {
     if (busyRef.current) return;
@@ -85,7 +86,7 @@ export function OutreachPanel({ onOpenPage }) {
 
   return <section className="overlay-page outreach-page">
     <style>{outreachStyles}</style>
-    <div className="outreach-heading"><div><span className="eyebrow">Outreach</span><h1>Build the right connections</h1></div>
+    <div className="outreach-heading"><h1>Outreach</h1>
       <button type="button" className="graph-button outreach-icon-button" title="Refresh outreach" aria-label="Refresh outreach" disabled={loading || Boolean(busy)} onClick={load}><RotateCcw size={16} /></button>
     </div>
     <div className="outreach-toolbar">
@@ -130,25 +131,27 @@ export function OutreachPanel({ onOpenPage }) {
         </article>)}</div> : <EmptyState title={prospects.length ? 'No prospects match these filters' : 'Your review queue is clear'} description={prospects.length ? 'Try another audience or review status.' : 'Add a person to an audience with evidence of why they fit.'} action={prospects.length ? <button type="button" className="graph-button" onClick={() => { setQuery(''); setAudienceFilter('all'); setStatusFilter('all'); }}>Clear filters</button> : null} />}
       </> : null}
     </div>}
-    {editor?.type === 'audience' ? <AudienceEditor record={editor.record} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
+    {editor?.type === 'audience' ? <AudienceEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'prospect' ? <ProspectEditor audiences={audiences.filter(audience => audience.status === 'active')} initialAudience={audienceFilter === 'all' ? '' : audienceFilter} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
-    {editor?.type === 'review' ? <ReviewEditor record={editor.record} status={editor.status} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
+    {editor?.type === 'review' ? <ReviewEditor record={editor.record} status={editor.status} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
   </section>;
 }
 
-function AudienceEditor({ record, onClose, onSaved, opener }) {
+function AudienceEditor({ record, onClose, onSaved, onReloaded, opener }) {
   const [values, setValues] = useState(() => ({ ...emptyAudience, ...record }));
-  const { saving, error, submit, savingRef } = useSubmit(onSaved);
+  const [revision, setRevision] = useState(record?.revision);
+  const { saving, error, submit, savingRef, conflict, reloadLatest, notice } = useSubmit(onSaved);
+  const reload = () => reloadLatest('audiences', record.id, latest => { setValues({ ...emptyAudience, ...latest }); setRevision(latest.revision); }, onReloaded);
   const change = (key, value) => setValues(current => ({ ...current, [key]: value }));
   return <Editor title={record ? 'Edit audience' : 'New audience'} description="Define who belongs in this audience and why you want to connect." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
-    <form onSubmit={event => { event.preventDefault(); const { name, description, inclusion_criteria, exclusion_criteria, relevance, channel, status } = values; submit(record ? '/audiences/update' : '/audiences', { name, description, inclusion_criteria, exclusion_criteria, relevance, channel, status, ...(record ? { id: record.id, expected_revision: record.revision } : {}) }); }} className="outreach-editor-form">
+    <form onSubmit={event => { event.preventDefault(); const { name, description, inclusion_criteria, exclusion_criteria, relevance, channel, status } = values; submit(record ? '/audiences/update' : '/audiences', { name, description, inclusion_criteria, exclusion_criteria, relevance, channel, status, ...(record ? { id: record.id, expected_revision: revision } : {}) }); }} className="outreach-editor-form">
       <Field label="Audience name"><input required maxLength={160} value={values.name} disabled={saving} onChange={event => change('name', event.target.value)} /></Field>
       <Field label="Description"><textarea required rows={2} maxLength={5000} value={values.description} disabled={saving} onChange={event => change('description', event.target.value)} /></Field>
       <Field label="Looking for"><textarea rows={3} maxLength={8000} placeholder="Roles, locations, industries and other qualifying criteria" value={values.inclusion_criteria} disabled={saving} onChange={event => change('inclusion_criteria', event.target.value)} /></Field>
       <Field label="Exclude"><textarea rows={2} maxLength={8000} placeholder="People or organizations outside this audience" value={values.exclusion_criteria} disabled={saving} onChange={event => change('exclusion_criteria', event.target.value)} /></Field>
       <Field label="Reason to connect"><textarea rows={2} maxLength={8000} placeholder="Relevant interests, opportunities or useful knowledge to share" value={values.relevance} disabled={saving} onChange={event => change('relevance', event.target.value)} /></Field>
       <div className="outreach-form-row"><Field label="Status"><Select aria-label="Audience status" value={values.status} disabled={saving} onValueChange={value => change('status', value)} options={[{ value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }]} /></Field><div className="outreach-channel"><span>Channel</span><strong>LinkedIn</strong></div></div>
-      <EditorFooter error={error} saving={saving} label={record ? 'Save changes' : 'Create audience'} />
+      <EditorFooter error={error} saving={saving} conflict={conflict} onReload={record ? reload : undefined} notice={notice} label={record ? 'Save changes' : 'Create audience'} />
     </form>
   </Editor>;
 }
@@ -184,15 +187,18 @@ function ProspectEditor({ audiences, initialAudience, onClose, onSaved, opener }
   </Editor>;
 }
 
-function ReviewEditor({ record, status, onClose, onSaved, opener }) {
+function ReviewEditor({ record, status, onClose, onSaved, onReloaded, opener }) {
+  const [current, setCurrent] = useState(record);
   const [note, setNote] = useState(record.review_note || '');
-  const { saving, error, submit, savingRef } = useSubmit(onSaved);
+  const { saving, error, submit, savingRef, conflict, reloadLatest, notice } = useSubmit(onSaved);
+  const reload = () => reloadLatest('prospects', record.id, latest => { setCurrent(latest); setNote(latest.review_note || ''); }, onReloaded);
   const label = status === 'qualified' ? 'Qualify prospect' : status === 'rejected' ? 'Mark as not a fit' : 'Return to review';
-  return <Editor title={label} description={record.person?.title || record.page_slug} saving={saving} savingRef={savingRef} onClose={onClose} opener={opener}>
-    <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); submit('/prospects/review', { id: record.id, expected_revision: record.revision, status, review_note: note }); }}>
-      <p className="outreach-fit">{record.fit_reason}</p>
+  return <Editor title={label} description={current.person?.title || current.page_slug} saving={saving} savingRef={savingRef} onClose={onClose} opener={opener}>
+    <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); submit('/prospects/review', { id: current.id, expected_revision: current.revision, status, review_note: note }); }}>
+      <p className="outreach-fit">{current.fit_reason}</p>
+      <p className="meta">Current status: {STATUS_LABELS[current.status] || current.status}</p>
       <Field label="Review note (optional)"><textarea rows={3} maxLength={8000} value={note} disabled={saving} onChange={event => setNote(event.target.value)} /></Field>
-      <EditorFooter error={error} saving={saving} label={label} />
+      <EditorFooter error={error} saving={saving} conflict={conflict} onReload={reload} notice={notice} disabled={status === 'qualified' && !current.person} label={label} />
     </form>
   </Editor>;
 }
@@ -200,22 +206,38 @@ function ReviewEditor({ record, status, onClose, onSaved, opener }) {
 function useSubmit(onSaved) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const [notice, setNotice] = useState('');
   const savingRef = useRef(false);
   async function submit(path, values) {
-    if (savingRef.current) return;
-    savingRef.current = true; setSaving(true); setError('');
+    if (savingRef.current || conflict) return;
+    savingRef.current = true; setSaving(true); setError(''); setNotice('');
     try { onSaved(await request(path, values)); }
-    catch (cause) { setError(cause.message); }
+    catch (cause) { setError(cause.message); setConflict(cause.status === 409 && values.expected_revision !== undefined); }
     finally { savingRef.current = false; setSaving(false); }
   }
-  return { saving, error, submit, savingRef };
+  async function reloadLatest(collection, id, apply, onReloaded) {
+    if (savingRef.current) return;
+    savingRef.current = true; setSaving(true); setError(''); setNotice('');
+    try {
+      const next = await request();
+      const latest = next[collection]?.find(item => item.id === id);
+      if (!latest) throw new Error('This record is no longer available. Close the editor and refresh.');
+      apply(latest);
+      onReloaded?.(next);
+      setConflict(false);
+      setNotice('Latest saved version loaded. Review it before saving.');
+    } catch (cause) { setError(cause.message); }
+    finally { savingRef.current = false; setSaving(false); }
+  }
+  return { saving, error, submit, savingRef, conflict, reloadLatest, notice };
 }
 
 function Editor({ title, description, saving, savingRef, onClose, opener, children }) {
   return <Dialog.Root open onOpenChange={open => { if (!open && !savingRef.current) onClose(); }}>
     <Dialog.Portal container={document.querySelector('.page-shell') || document.body}>
       <Dialog.Overlay className="outreach-modal-backdrop" />
-      <Dialog.Content className="outreach-modal" onPointerDownOutside={event => event.preventDefault()} onEscapeKeyDown={event => { if (savingRef.current) event.preventDefault(); }} onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => opener.current?.isConnected && opener.current.focus()); }}>
+      <Dialog.Content className="outreach-modal" onPointerDownOutside={event => event.preventDefault()} onEscapeKeyDown={event => { if (savingRef.current) event.preventDefault(); }} onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const target = opener.current?.isConnected ? opener.current : document.querySelector('.outreach-tabs [aria-selected="true"]'); target?.focus(); }); }}>
         <div className="outreach-modal-head"><Dialog.Title>{title}</Dialog.Title><Dialog.Close className="graph-button outreach-icon-button" disabled={saving} aria-label="Close dialog"><X size={18} /></Dialog.Close></div>
         <Dialog.Description className="outreach-modal-description">{description}</Dialog.Description>
         {children}
@@ -223,9 +245,13 @@ function Editor({ title, description, saving, savingRef, onClose, opener, childr
     </Dialog.Portal>
   </Dialog.Root>;
 }
-function EditorFooter({ saving, error, disabled, label }) {
-  return <>{error ? <p className="outreach-inline-error" role="alert">{error}</p> : null}<div className="outreach-modal-footer"><Dialog.Close asChild><button type="button" className="graph-button" disabled={saving}>Cancel</button></Dialog.Close><button type="submit" className="graph-button primary" disabled={saving || disabled}>{saving ? 'Saving…' : label}</button></div></>;
+function EditorFooter({ saving, error, disabled, label, conflict = false, onReload, notice }) {
+  return <>{error ? <p className="outreach-inline-error" role="alert">{error}</p> : null}
+    {conflict && onReload ? <div className="outreach-conflict"><p>Your draft is kept. Reloading replaces it with the latest saved version.</p><button type="button" className="graph-button" disabled={saving} onClick={onReload}><RotateCcw size={14} />Reload latest</button></div> : null}
+    {notice ? <p className="meta" role="status">{notice}</p> : null}
+    <div className="outreach-modal-footer"><Dialog.Close asChild><button type="button" className="graph-button" disabled={saving}>Cancel</button></Dialog.Close><button type="submit" className="graph-button primary" disabled={saving || disabled || conflict}>{saving ? 'Saving…' : label}</button></div></>;
 }
+
 function Field({ label, children }) { return <label className="outreach-field"><span>{label}</span>{children}</label>; }
 function EmptyState({ title, description, action }) { return <div className="outreach-empty"><Users size={24} aria-hidden="true" /><h2>{title}</h2><p>{description}</p>{action}</div>; }
 function LoadingCards() { return <div className="outreach-loading" role="status" aria-label="Loading outreach"><div /><div /><div /></div>; }
