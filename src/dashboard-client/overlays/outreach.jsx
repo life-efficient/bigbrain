@@ -4,9 +4,11 @@ import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, Field, useSubmit, request, safeUrl, formatDate } from './outreach-controls.jsx';
 import { AudienceTemplates, OutreachActivity, TemplateEditor, PrepareMessageEditor, SentMessageEditor, ResponseEditor, CancelDraftEditor, channelLabel } from './outreach-messages.jsx';
 import { OutreachFeedbackProvider, FeedbackButton, AnnotatedText } from './outreach-feedback.jsx';
+import { OutreachDirectory, OutreachEnrollmentEditor, OutreachAffiliationEditor } from './outreach-entities.jsx';
 import { outreachStyles } from './outreach-styles.js';
 
 const STATUS_LABELS = { pending: 'Pending review', qualified: 'Qualified', rejected: 'Not a fit' };
+const OUTREACH_TABS = [['audiences', 'Audiences'], ['queue', 'Review queue'], ['people', 'People'], ['organizations', 'Organizations'], ['activity', 'Activity']];
 const emptyAudience = { name: '', description: '', inclusion_criteria: '', exclusion_criteria: '', relevance: '', channel: 'linkedin', status: 'active' };
 
 export function OutreachPanel({ onOpenPage }) {
@@ -65,8 +67,8 @@ export function OutreachPanel({ onOpenPage }) {
   function tabKey(event, current) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const tabs = ['audiences', 'queue', 'activity'];
-    const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[2] : tabs[(tabs.indexOf(current) + (event.key === 'ArrowRight' ? 1 : 2)) % tabs.length];
+    const tabs = OUTREACH_TABS.map(([key]) => key);
+    const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(tabs.indexOf(current) + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
     setTab(next);
     document.getElementById(`outreach-tab-${next}`)?.focus();
   }
@@ -78,9 +80,9 @@ export function OutreachPanel({ onOpenPage }) {
     </div>
     <div className="outreach-toolbar">
       <div className="outreach-tabs" role="tablist" aria-label="Outreach views">
-        {[['audiences', 'Audiences'], ['queue', 'Review queue'], ['activity', 'Activity']].map(([key, label]) => <button key={key} id={`outreach-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`outreach-panel-${key}`} tabIndex={tab === key ? 0 : -1} onKeyDown={event => tabKey(event, key)} onClick={() => setTab(key)}>{label}{key === 'queue' && data ? <span className="outreach-tab-count">{pending}</span> : null}</button>)}
+        {OUTREACH_TABS.map(([key, label]) => <button key={key} id={`outreach-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`outreach-panel-${key}`} tabIndex={tab === key ? 0 : -1} onKeyDown={event => tabKey(event, key)} onClick={() => setTab(key)}>{label}{key === 'queue' && data ? <span className="outreach-tab-count">{pending}</span> : null}</button>)}
       </div>
-      {tab !== 'activity' ? <button type="button" className="graph-button primary" disabled={!data || Boolean(busy) || (tab === 'queue' && !audiences.some(audience => audience.status === 'active'))} onClick={() => openEditor(tab === 'audiences' ? { type: 'audience' } : { type: 'prospect' })}><Plus size={16} />{tab === 'audiences' ? 'New audience' : 'Add prospect'}</button> : null}
+      {tab !== 'activity' ? <button type="button" className="graph-button primary" disabled={!data || Boolean(busy) || (tab === 'queue' && !audiences.some(audience => audience.status === 'active'))} onClick={() => openEditor(tab === 'audiences' ? { type: 'audience' } : tab === 'queue' ? { type: 'prospect' } : { type: 'enrollment', entityType: tab })}><Plus size={16} />{tab === 'audiences' ? 'New audience' : tab === 'queue' ? 'Add prospect' : tab === 'people' ? 'Add person' : 'Add organization'}</button> : null}
     </div>
     {error ? <div className="outreach-error" role="alert"><span>{error}</span><button className="graph-button" type="button" onClick={load} disabled={loading}>Retry</button></div> : null}
     {tab === 'audiences' ? <div id="outreach-panel-audiences" role="tabpanel" aria-labelledby="outreach-tab-audiences" className="outreach-view">
@@ -116,6 +118,7 @@ export function OutreachPanel({ onOpenPage }) {
         {filtered.length ? <div className="outreach-prospects">{filtered.map(prospect => <article key={prospect.id} className="outreach-prospect">
           <div className="outreach-prospect-main"><div className="outreach-card-heading"><span className="meta">{prospect.audience_name || 'Audience unavailable'}</span><span className={`outreach-status ${prospect.status}`}>{STATUS_LABELS[prospect.status] || prospect.status}</span></div>
             <h2>{prospect.person ? <button type="button" className="outreach-person-link" onClick={() => onOpenPage?.(prospect.page_slug)}>{prospect.person.title || prospect.page_slug}</button> : <span>Person unavailable</span>}</h2>
+            {(data.people || []).find(person => person.page_slug === prospect.page_slug)?.organizations?.length ? <div className="outreach-entity-relation">{(data.people || []).find(person => person.page_slug === prospect.page_slug).organizations.filter(Boolean).map(organization => <button key={organization.slug} type="button" className="outreach-text-button" onClick={() => onOpenPage?.(organization.slug)}>{organization.title}</button>)}</div> : null}
             <AnnotatedText type="prospect" record={prospect} field="fit_reason" text={prospect.fit_reason} label={`Fit: ${prospect.person?.title || prospect.page_slug}`} className="outreach-fit" />
             {prospect.person?.summary ? <AnnotatedText type="prospect" record={prospect} field="summary" text={prospect.person.summary} label={`Profile: ${prospect.person.title}`} className="outreach-description" /> : null}
             {prospect.review_note ? <p className="outreach-review-note"><span>Review note</span>{prospect.review_note}</p> : null}
@@ -127,9 +130,13 @@ export function OutreachPanel({ onOpenPage }) {
           </> : null}{prospect.status === 'pending' ? <><button type="button" className="graph-button primary" disabled={Boolean(busy) || !prospect.person} onClick={() => openEditor({ type: 'review', record: prospect, status: 'qualified' })}><Check size={15} />Qualify</button><button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect, status: 'rejected' })}><X size={15} />Not a fit</button></> : <button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect, status: 'pending' })}><RotateCcw size={15} />Review again</button>}</div>
         </article>)}</div> : <EmptyState title={prospects.length ? 'No prospects match these filters' : 'Your review queue is clear'} description={prospects.length ? 'Try another audience or review status.' : 'Add a person to an audience with evidence of why they fit.'} action={prospects.length ? <button type="button" className="graph-button" onClick={() => { setQuery(''); setAudienceFilter('all'); setStatusFilter('all'); }}>Clear filters</button> : null} />}
       </> : null}
+    </div> : tab === 'people' || tab === 'organizations' ? <div id={`outreach-panel-${tab}`} role="tabpanel" aria-labelledby={`outreach-tab-${tab}`} className="outreach-view">
+      {loading && !data ? <LoadingCards /> : data ? <OutreachDirectory key={tab} type={tab} data={data} onOpenPage={onOpenPage} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /> : null}
     </div> : <div id="outreach-panel-activity" role="tabpanel" aria-labelledby="outreach-tab-activity" className="outreach-view">
       {loading && !data ? <LoadingCards /> : data ? <OutreachActivity messages={data.messages || []} audiences={audiences} onOpenPage={onOpenPage} onRecordSent={record => openEditor({ type: 'sent', record })} onReview={record => openEditor({ type: 'response', record })} onCancel={record => openEditor({ type: 'cancel-draft', record })} /> : null}
     </div>}
+    {editor?.type === 'enrollment' ? <OutreachEnrollmentEditor type={editor.entityType} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
+    {editor?.type === 'affiliation' ? <OutreachAffiliationEditor person={editor.person} data={data} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'template' ? <TemplateEditor audience={editor.audience} audiences={audiences} templates={data?.templates || []} record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'prepare' ? <PrepareMessageEditor prospect={editor.record} templates={data?.templates || []} messages={data?.messages || []} onClose={closeEditor} onSaved={next => { saved(next); setTab('activity'); }} onActivity={() => { closeEditor(); setTab('activity'); }} opener={opener} /> : null}
     {editor?.type === 'sent' ? <SentMessageEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}

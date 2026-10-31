@@ -1,0 +1,87 @@
+import React, { useEffect, useState } from 'react';
+import { Building2, Pencil, Search, Users } from 'lucide-react';
+import { Editor, EditorFooter, Field, request, safeUrl, useSubmit } from './outreach-controls.jsx';
+
+export function OutreachDirectory({ type, data, onOpenPage, onEditAffiliation }) {
+  const [query, setQuery] = useState('');
+  const isPeople = type === 'people';
+  const rows = data?.[type] || [];
+  const filtered = rows.filter(row => [row.page?.title, row.page?.summary, row.page_slug,
+    ...(row.organizations || []).map(org => org?.title), ...(row.people || []).map(person => person.page?.title)]
+    .filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  return <>
+    <div className="outreach-filters"><div className="outreach-search"><Search size={15} /><input type="search" aria-label={`Search ${type}`} placeholder={`Search ${type}`} value={query} onChange={event => setQuery(event.target.value)} /></div></div>
+    <div className="outreach-section-meta"><span>{filtered.length} {isPeople ? 'people' : filtered.length === 1 ? 'organization' : 'organizations'}</span></div>
+    {filtered.length ? <div className="outreach-directory">{filtered.map(row => <article className="outreach-entity" key={row.page_slug}>
+      <div className="outreach-card-heading"><h2><PageLink page={row.page} slug={row.page_slug} onOpenPage={onOpenPage} /></h2>{isPeople && row.page ? <button type="button" className="graph-button outreach-icon-button" aria-label={`Manage organizations for ${row.page.title}`} title="Manage organizations" onClick={() => onEditAffiliation(row)}><Pencil size={15} /></button> : null}</div>
+      {row.page?.summary ? <p className="outreach-description">{row.page.summary}</p> : null}
+      {isPeople ? <div className="outreach-entity-relations"><span className="meta">Organizations</span>{row.organization_slugs?.length ? row.organization_slugs.map(slug => {
+        const org = row.organizations?.find(item => item?.slug === slug);
+        const affiliation = data.affiliations?.find(item => item.person_slug === row.page_slug && item.organization_slug === slug && item.status !== 'ended');
+        return <div className="outreach-entity-relation" key={slug}><PageLink page={org} slug={slug} onOpenPage={onOpenPage} />{affiliation?.role ? <span className="meta">{affiliation.role}</span> : null}</div>;
+      }) : <span className="meta">No organization linked</span>}</div> : <div className="outreach-entity-relations"><span className="meta">{row.people_count || 0} {(row.people_count || 0) === 1 ? 'person' : 'people'}</span>{row.people?.map(person => <div className="outreach-entity-relation" key={person.page_slug}><PageLink page={person.page} slug={person.page_slug} onOpenPage={onOpenPage} />{person.role ? <span className="meta">{person.role}</span> : null}</div>)}</div>}
+      <div className="outreach-entity-footer"><span>{row.prospect_count || 0} audience {(row.prospect_count || 0) === 1 ? 'entry' : 'entries'}</span><span>{row.message_count || 0} {(row.message_count || 0) === 1 ? 'message' : 'messages'}</span>{row.audiences?.length ? <span>{row.audiences.map(audience => audience.name).join(' · ')}</span> : null}</div>
+    </article>)}</div> : <div className="outreach-empty">{isPeople ? <Users size={24} /> : <Building2 size={24} />}<h2>{rows.length ? 'No matches' : `No ${type} yet`}</h2><p>{rows.length ? 'Try a different search.' : `Add ${isPeople ? 'a person' : 'an organization'} from your Brain to track them here.`}</p></div>}
+  </>;
+}
+
+function PageLink({ page, slug, onOpenPage }) {
+  return page ? <button type="button" className="outreach-person-link" onClick={() => onOpenPage?.(slug)}>{page.title || slug}</button> : <span className="meta">Page unavailable: {slug}</span>;
+}
+
+function PagePicker({ type, selected, onSelect, disabled }) {
+  const [pages, setPages] = useState([]);
+  const [query, setQuery] = useState('');
+  const [state, setState] = useState('loading');
+  const [error, setError] = useState('');
+  async function load() {
+    setState('loading'); setError('');
+    try { const next = await request(`/entities/candidates?type=${type}`); setPages(next.pages || next[type] || next.candidates || []); setState('ready'); }
+    catch (cause) { setState('error'); setError(cause.message); }
+  }
+  useEffect(() => { load(); }, [type]);
+  const matches = pages.filter(page => `${page.title} ${page.summary || ''}`.toLowerCase().includes(query.trim().toLowerCase()));
+  return <div className="outreach-field"><span>{type === 'people' ? 'Person' : 'Organization'}</span>{selected ? <div className="outreach-selected-person"><strong>{selected.title || selected.slug}</strong><button type="button" className="graph-button" disabled={disabled} onClick={() => onSelect(null)}>Change</button></div> : <>
+    <input type="search" aria-label={`Find ${type} in your Brain`} placeholder={`Search ${type} in your Brain`} value={query} disabled={disabled} onChange={event => setQuery(event.target.value)} />
+    <div className="outreach-person-results" aria-label={`${type} results`} aria-busy={state === 'loading'}>{state === 'loading' ? <p className="meta">Loading…</p> : state === 'error' ? <div role="alert"><p>{error}</p><button type="button" className="graph-button" onClick={load}>Retry</button></div> : matches.length ? <>{matches.slice(0, 40).map(page => <button type="button" key={page.slug} disabled={disabled} onClick={() => onSelect(page)}><strong>{page.title}</strong>{page.summary ? <span>{page.summary}</span> : null}</button>)}{matches.length > 40 ? <p className="meta">Keep typing to narrow {matches.length} results.</p> : null}</> : <p className="meta">No matching pages. Add the {type === 'people' ? 'person' : 'organization'} to your Brain first.</p>}</div>
+  </>}</div>;
+}
+
+export function OutreachEnrollmentEditor({ type, onClose, onSaved, opener }) {
+  const [page, setPage] = useState(null);
+  const { saving, error, submit, savingRef } = useSubmit(onSaved);
+  return <Editor title={type === 'people' ? 'Add person' : 'Add organization'} description="Choose an existing Brain page to include in outreach." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
+    <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); if (page) submit('/entities/enroll', { page_slug: page.slug }); }}>
+      <PagePicker type={type} selected={page} onSelect={setPage} disabled={saving} />
+      <EditorFooter saving={saving} error={error} disabled={!page} label="Add to outreach" />
+    </form>
+  </Editor>;
+}
+
+export function OutreachAffiliationEditor({ person, data, onClose, onSaved, onReloaded, opener }) {
+  const [current, setCurrent] = useState(null);
+  const [organization, setOrganization] = useState(null);
+  const [role, setRole] = useState('');
+  const [source, setSource] = useState('');
+  const { saving, error, submit, savingRef, conflict, reloadLatest, notice } = useSubmit(onSaved);
+  const affiliations = (data.affiliations || []).filter(row => row.person_slug === person.page_slug);
+  function edit(row) {
+    setCurrent(row); setOrganization(data.organizations?.find(org => org.page_slug === row.organization_slug)?.page || { slug: row.organization_slug, title: row.organization_slug }); setRole(row.role || ''); setSource(row.source_url || '');
+  }
+  function selectOrganization(page) {
+    const existing = page && affiliations.find(row => row.organization_slug === page.slug);
+    if (existing) edit(existing);
+    else { setCurrent(null); setOrganization(page); setRole(''); setSource(''); }
+  }
+  const reload = () => reloadLatest('affiliations', current.id, edit, onReloaded);
+  return <Editor title="Manage organizations" description={person.page?.title || person.page_slug} onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
+    <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); if (organization) submit('/affiliations', { person_slug: person.page_slug, organization_slug: organization.slug, role, source_url: source, status: 'active', ...(current ? { expected_revision: current.revision } : {}) }); }}>
+      {affiliations.length ? <div className="outreach-affiliation-choices"><span className="meta">Saved affiliations</span>{affiliations.map(row => <button type="button" className="graph-button" key={row.id} disabled={saving || conflict} onClick={() => edit(row)}>{data.organizations?.find(org => org.page_slug === row.organization_slug)?.page?.title || row.organization_slug}{row.role ? ` · ${row.role}` : ''}{row.status === 'ended' ? ' · Former' : ''}</button>)}</div> : null}
+      <PagePicker type="organizations" selected={organization} onSelect={selectOrganization} disabled={saving || conflict} />
+      <Field label="Role (optional)"><input value={role} maxLength={240} disabled={saving || conflict} onChange={event => setRole(event.target.value)} /></Field>
+      <Field label="Source link"><input type="url" required placeholder="https://" value={source} maxLength={2000} disabled={saving || conflict} onChange={event => setSource(event.target.value)} /></Field>
+      {current?.status !== 'ended' && current ? <button type="button" className="outreach-text-button" disabled={saving || conflict} onClick={() => submit('/affiliations', { person_slug: person.page_slug, organization_slug: current.organization_slug, role: current.role, source_url: current.source_url, status: 'ended', expected_revision: current.revision })}>End this affiliation</button> : null}
+      <EditorFooter saving={saving} error={error} conflict={conflict} onReload={current ? reload : undefined} notice={notice} disabled={!organization || !safeUrl(source)} label={current?.status === 'ended' ? 'Restore affiliation' : current ? 'Save affiliation' : 'Link organization'} />
+    </form>
+  </Editor>;
+}

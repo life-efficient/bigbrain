@@ -4,14 +4,20 @@ export const outreachStyles = `
 .outreach-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 .outreach-heading h1 { margin:0; font-size:26px; line-height:1.25; letter-spacing:-.035em; font-weight:600; }
 .outreach-toolbar { display:flex; gap:16px; align-items:center; justify-content:space-between; }
-.outreach-tabs { display:flex; gap:4px; background:var(--surface); padding:4px; border-radius:9px; }
-.outreach-tabs button { display:inline-flex; align-items:center; gap:8px; padding:8px 13px; border:0; border-radius:6px; background:transparent; color:var(--muted); font:inherit; font-size:13px; cursor:pointer; }
+.outreach-tabs { display:flex; min-width:0; overflow-x:auto; gap:4px; background:var(--surface); padding:4px; border-radius:9px; }
+.outreach-tabs button { display:inline-flex; flex-shrink:0; align-items:center; gap:8px; padding:8px 13px; border:0; border-radius:6px; background:transparent; color:var(--muted); font:inherit; font-size:13px; cursor:pointer; }
 .outreach-tabs button[aria-selected="true"] { background:var(--card); color:var(--ink); }
 .outreach-tabs button:hover, .outreach-tabs button:focus-visible { color:var(--ink); background:var(--card); }
 .outreach-tab-count { font-size:11px; font-variant-numeric:tabular-nums; background:var(--surface); border-radius:5px; padding:2px 5px; min-width:18px; text-align:center; }
 .outreach-view { display:flex; flex-direction:column; flex:1; gap:14px; min-width:0; min-height:0; overflow:hidden; }
 .outreach-view > .outreach-section-meta,.outreach-view > .outreach-filters { flex-shrink:0; }
-.outreach-audiences,.outreach-prospects,.outreach-message-list { flex:1; min-height:0; overflow:auto; align-content:start; grid-auto-rows:max-content; }
+.outreach-audiences,.outreach-prospects,.outreach-message-list,.outreach-directory { flex:1; min-height:0; overflow:auto; align-content:start; grid-auto-rows:max-content; }
+.outreach-directory { display:grid; gap:12px; }
+.outreach-entity { display:grid; gap:12px; padding:18px; border:1px solid var(--line); border-radius:10px; background:var(--card); min-width:0; }
+.outreach-entity h2 { margin:0; font-size:16px; font-weight:600; }
+.outreach-entity-relations,.outreach-affiliation-choices { display:grid; gap:8px; }
+.outreach-entity-relation { display:flex; gap:10px; flex-wrap:wrap; align-items:baseline; font-size:13px; }
+.outreach-entity-footer { display:flex; flex-wrap:wrap; gap:8px 18px; font-size:11px; color:var(--muted); border-top:1px solid var(--line); padding-top:12px; }
 .outreach-section-meta { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .outreach-audiences { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
 .outreach-audience { background:var(--card); border:1px solid var(--line); border-radius:10px; min-width:0; overflow:hidden; }
