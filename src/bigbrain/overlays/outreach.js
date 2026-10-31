@@ -482,6 +482,7 @@ export async function approveOutreachMessage(db, input, { actor = null, now = ne
       ...existing.data,
       approval_status: 'approved',
       approved_at: timestamp(now),
+      approved_message: existing.data.message,
       revision: existing.data.revision + 1,
     }, now);
   });

@@ -215,6 +215,7 @@ test('Draft approval persists independently of sending and enforces owner, revis
   assert.equal(approved.status, 'draft');
   assert.equal(approved.sent_at, null);
   assert.equal(approved.message, row.message);
+  assert.equal(approved.approved_message, row.message);
   assert.equal(approved.revision, row.revision + 1);
   const reopened = await openDatabase(config);
   try {
@@ -225,6 +226,9 @@ test('Draft approval persists independently of sending and enforces owner, revis
   await assert.rejects(() => approveOutreachMessage(db, { id: row.id, expected_revision: row.revision }, options), { statusCode: 409 });
   assert.deepEqual(await approveOutreachMessage(db, { id: row.id, expected_revision: approved.revision }, options), approved);
   const sent = await recordOutreachSent(db, { id: row.id, expected_revision: approved.revision, ...sentInput }, options);
+  assert.equal(sent.approved_message, row.message);
+  assert.equal(sent.message, sentInput.message);
+  assert.notEqual(sent.message, sent.approved_message);
   await assert.rejects(() => approveOutreachMessage(db, { id: row.id, expected_revision: sent.revision }, options), { statusCode: 409 });
   const cancelledDraft = await draft(db, prospects, 'bob');
   const cancelled = await cancelOutreachMessage(db, { id: cancelledDraft.id, expected_revision: cancelledDraft.revision }, options);
