@@ -43,7 +43,8 @@ export const outreachStyles = `
 .outreach-audience-star[aria-pressed="true"] { color:var(--ink); }
 .outreach-audience-panel { min-width:0; padding:0; }
 .outreach-audience-card-status { position:relative; z-index:1; }
-.outreach-audience-card-status .shadcn-select-trigger { min-width:90px; width:auto; height:28px; font-size:12px; padding:3px 8px; }
+.shadcn-select-trigger.outreach-audience-status-select { min-width:0; width:auto; min-height:24px; height:24px; gap:5px; font-size:11px; font-weight:500; line-height:16px; padding:2px 6px; border-radius:5px; }
+.outreach-audience-status-select .shadcn-select-icon svg { width:12px; height:12px; }
 .outreach-audience-panel h2 { margin:0; font-size:17px; }
 .outreach-audience-panel > .outreach-description { margin-top:12px; }
 .outreach-audience-panel .outreach-audience-details { margin:0; margin-top:16px; }
