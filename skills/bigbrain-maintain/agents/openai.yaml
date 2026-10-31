@@ -1,4 +1,4 @@
 interface:
   display_name: "BigBrain: Maintain"
-  short_description: "Run health checks plus a small reader-facing page-quality sample"
-  default_prompt: "Use $bigbrain-maintain to run deterministic health checks, attempt safe bounded fixes, then assess a random sample of canonical pages for reader-facing summaries and standalone one-page quality."
+  short_description: "Repair Brain health, filing, schemas, and broken connections"
+  default_prompt: "Use $bigbrain-maintain to verify the selected Brain, repair evidence-backed maintenance issues in successive bounded batches, read back and sync each batch, and assess a small random page-quality sample. Preserve facts and checkpoint any unresolved work."
