@@ -1,5 +1,6 @@
 export const outreachStyles = `
-.outreach-page { width:100%; max-width:1120px; margin:0 auto; padding:12px 4px 32px; gap:22px; }
+.outreach-page { width:100%; max-width:1120px; margin:0 auto; padding:12px 4px 32px; gap:22px; display:flex; flex-direction:column; overflow:hidden; box-sizing:border-box; }
+.outreach-page > .outreach-heading,.outreach-page > .outreach-toolbar,.outreach-page > .outreach-error { flex-shrink:0; }
 .outreach-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 .outreach-heading h1 { margin:0; font-size:26px; line-height:1.25; letter-spacing:-.035em; font-weight:600; }
 .outreach-toolbar { display:flex; gap:16px; align-items:center; justify-content:space-between; }
@@ -8,7 +9,9 @@ export const outreachStyles = `
 .outreach-tabs button[aria-selected="true"] { background:var(--card); color:var(--ink); }
 .outreach-tabs button:hover, .outreach-tabs button:focus-visible { color:var(--ink); background:var(--card); }
 .outreach-tab-count { font-size:11px; font-variant-numeric:tabular-nums; background:var(--surface); border-radius:5px; padding:2px 5px; min-width:18px; text-align:center; }
-.outreach-view { display:grid; gap:14px; min-width:0; }
+.outreach-view { display:flex; flex-direction:column; flex:1; gap:14px; min-width:0; min-height:0; overflow:hidden; }
+.outreach-view > .outreach-section-meta,.outreach-view > .outreach-filters { flex-shrink:0; }
+.outreach-audiences,.outreach-prospects,.outreach-message-list { flex:1; min-height:0; overflow:auto; align-content:start; grid-auto-rows:max-content; }
 .outreach-section-meta { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .outreach-audiences { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
 .outreach-audience { background:var(--card); border:1px solid var(--line); border-radius:10px; min-width:0; overflow:hidden; }
@@ -121,9 +124,9 @@ export const outreachStyles = `
 .outreach-review-history strong { font-size:12px; font-weight:500; }
 .outreach-review-history p { margin:0; }
 .outreach-message-details h4 { font-size:11px; font-weight:500; color:var(--muted); margin:0; }
-.outreach-workspace { width:100%; flex:1; min-height:0; overflow:auto; display:grid; grid-template-columns:minmax(0,1fr); gap:24px; align-items:start; }
+.outreach-workspace { width:100%; flex:1; min-height:0; overflow:hidden; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:24px; align-items:stretch; }
 .outreach-workspace.has-feedback { grid-template-columns:minmax(0,1fr) 310px; }
-.outreach-workspace-main { min-width:0; }
+.outreach-workspace-main { min-width:0; min-height:0; display:flex; overflow:hidden; }
 .outreach-feedback-panel { position:sticky; top:20px; max-height:calc(100dvh - 100px); overflow:auto; padding:18px; background:var(--card); border:1px solid var(--line); border-radius:10px; display:grid; gap:18px; }
 .outreach-feedback-panel h2 { margin:0; font-size:16px; }
 .outreach-feedback-panel p { margin:0; font-size:12px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
