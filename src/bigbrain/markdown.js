@@ -174,6 +174,12 @@ function parseYamlValue(value) {
   if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith('\'') && value.endsWith('\''))) return value.slice(1, -1);
   if (value === 'true') return true;
   if (value === 'false') return false;
+  // Preserve dates, padded identifiers, and quoted values as strings. Only
+  // finite decimal scalars that can be represented without integer loss are numbers.
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value)) {
+    const number = Number(value);
+    if (Number.isFinite(number) && (!Number.isInteger(number) || Number.isSafeInteger(number))) return number;
+  }
   if (value.startsWith('[') && value.endsWith(']')) {
     try {
       const parsed = JSON.parse(value);
