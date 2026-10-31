@@ -1,0 +1,4 @@
+interface:
+  display_name: "BigBrain Outreach: Track"
+  short_description: "Check responses and compare observed results"
+  default_prompt: "Use $bigbrain-outreach-track for the selected Outreach audience. Verify Brain identity, relevant relationship context and exact saved state; report evidence, holds and read-back results."

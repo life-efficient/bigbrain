@@ -366,3 +366,14 @@ People and organization directories use compact cards with names, role and compa
 Message cards keep person, channel, delivery and response status with the full text visible. A compact shared accept icon approves draft text without recording a send. Approval preserves the exact text and timestamp. Extra template, send and response evidence opens in the shared sidecar.
 
 Prospect research must seek and record an attributable personal contact route: LinkedIn profile, personal X account or published email. Check identity against current role/company, save sourced channels on the canonical person through people/contact_channels/upsert, and retain uncertainty. Never guess email patterns or handles or treat a company profile/general inbox as a personal route. If research cannot establish a route, leave contact research outstanding. People cards and sidecar show saved channel links and explicitly flag missing contact routes.
+
+## Outreach Agent Skills
+
+Outreach ships four repo-owned skills, installed through the same skills mechanism as the other BigBrain workflows:
+
+- `bigbrain-outreach-prospect`: audience discovery, canonical identity and relationship reconciliation, sourced contact routes and review handoff.
+- `bigbrain-outreach-draft`: qualified-prospect templates, contextual writing, persisted feedback and exact-text approval handoff.
+- `bigbrain-outreach-send`: explicitly authorized transmission, live duplicate/context checks and verified send logging.
+- `bigbrain-outreach-track`: conversation-based response review and template results with honest coverage and denominators.
+
+The entry points are listed in `skills/RESOLVER.md`, and each carries runtime contracts and forward cases. Existing Dealmaking skills remain installed for their old workflows; these adaptations do not depend on old Sheets state or send quotas. No scheduler, candidate staging store or personalized draft editing service is implied by installing skills.

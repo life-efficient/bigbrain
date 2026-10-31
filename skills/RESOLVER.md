@@ -32,3 +32,8 @@
 | Run a bounded health-and-remediation pass for a configured BigBrain brain home | `skills/bigbrain-maintain/SKILL.md` |
 | Run an evidence-based learning session over important Brain pages and maintain resumable summaries | `skills/bigbrain-comprehension/SKILL.md` |
 | Review updated people pages and maintain the private Keep in Touch registry | `skills/bigbrain-keep-in-touch/SKILL.md` |
+
+| Research and populate a BigBrain Outreach audience with organizations and people, matching existing Brain records, relationship history and personal contact routes | `skills/bigbrain-outreach-prospect/SKILL.md` |
+| Prepare unsent message drafts for qualified BigBrain Outreach prospects using audience templates, Brain relationship context and saved feedback | `skills/bigbrain-outreach-draft/SKILL.md` |
+| Send explicitly authorized BigBrain Outreach messages and log verified delivery | `skills/bigbrain-outreach-send/SKILL.md` |
+| Review responses and template effectiveness for messages already logged in BigBrain Outreach | `skills/bigbrain-outreach-track/SKILL.md` |

@@ -1,0 +1,4 @@
+interface:
+  display_name: "BigBrain Outreach: Draft"
+  short_description: "Prepare contextual outreach for review"
+  default_prompt: "Use $bigbrain-outreach-draft for the selected Outreach audience. Verify Brain identity, relevant relationship context and exact saved state; report evidence, holds and read-back results."

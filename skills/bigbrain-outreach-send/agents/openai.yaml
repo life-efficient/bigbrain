@@ -1,0 +1,4 @@
+interface:
+  display_name: "BigBrain Outreach: Send"
+  short_description: "Send authorized drafts and verify the log"
+  default_prompt: "Use $bigbrain-outreach-send for the selected Outreach audience. Verify Brain identity, relevant relationship context and exact saved state; report evidence, holds and read-back results."
