@@ -32,6 +32,20 @@ export const outreachStyles = `
 .outreach-star { position:absolute; top:16px; right:14px; color:var(--muted); }
 .outreach-star[aria-pressed="true"] { color:var(--ink); }
 .outreach-audience { background:var(--card); border:1px solid var(--line); border-radius:10px; min-width:0; overflow:hidden; }
+ .outreach-audience-browser { display:grid; grid-template-columns:minmax(0,1fr); flex:1; min-height:0; gap:16px; overflow:hidden; }
+.outreach-audience-browser.has-selection { grid-template-columns:minmax(260px,1fr) minmax(340px,440px); }
+.outreach-audience-card { position:relative; padding:14px 16px; display:grid; gap:6px; }
+.outreach-audience-card:hover,.outreach-audience-card.selected { background:var(--surface); }
+.outreach-audience-title-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.outreach-audience-open { font-size:15px; font-weight:600; }
+.outreach-audience-open::after { content:""; position:absolute; inset:0; }
+.outreach-audience-star { position:relative; z-index:1; flex-shrink:0; width:24px; height:24px; padding:4px; color:var(--muted); }
+.outreach-audience-star[aria-pressed="true"] { color:var(--ink); }
+.outreach-audience-panel { min-width:0; min-height:0; overflow:auto; padding:18px; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+.outreach-audience-panel h2 { margin:0; font-size:17px; }
+.outreach-audience-panel > .outreach-description { margin-top:12px; }
+.outreach-audience-panel .outreach-audience-details { margin:0; margin-top:16px; }
+@media(max-width:760px) { .outreach-audience-browser.has-selection { grid-template-columns:minmax(0,1fr); } .outreach-audience-panel { position:fixed; top:90px; bottom:16px; right:16px; width:min(400px,calc(100vw - 32px)); box-sizing:border-box; z-index:90; box-shadow:0 14px 50px rgba(0,0,0,.3); } }
 .outreach-audience-summary { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:16px 60px 16px 18px; cursor:pointer; list-style:none; }
 .outreach-audience-summary::-webkit-details-marker { display:none; }
 .outreach-audience-summary:hover,.outreach-audience-summary:focus-visible { background:var(--surface); }

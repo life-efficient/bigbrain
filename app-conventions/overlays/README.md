@@ -47,8 +47,10 @@ Display audiences as a single-column list of full-width cards at every viewport 
 Sort starred audiences first, then by descending prospect count, then alphabetically.
 Keep the saved star toggle visible on collapsed cards as a separate icon button
 that does not expand the card; expose its pressed state and accessible name.
-Cards start collapsed, showing only name, description and prospect count. Clicking
-the card or activating it with the keyboard reveals criteria and management actions.
+Cards show name, prospect count and a shared small star icon button on one title
+row, with the description below. Clicking a card opens criteria, templates and
+management actions in a side panel. Keep the list height stable; star actions
+do not open the panel. Escape or the close button dismisses the panel.
 Keep title, tabs, view filters and the add action in one compact header, wrapping
 only when the available width requires it. Omit standalone Feedback and Refresh
 buttons; text annotations retain their contextual feedback actions.
