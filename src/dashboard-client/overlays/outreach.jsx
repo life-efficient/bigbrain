@@ -54,6 +54,18 @@ export function OutreachPanel({ onOpenPage }) {
     finally { busyRef.current = false; setBusy(''); }
   }
 
+  async function reviewProspect(prospect, status) {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(prospect.id); setError('');
+    try {
+      refreshed(await request('/prospects/review', {
+        id: prospect.id, expected_revision: prospect.revision, status,
+        review_note: prospect.review_note || '',
+      }));
+    } catch (cause) { setError(cause.message); }
+    finally { busyRef.current = false; setBusy(''); }
+  }
+
   async function toggleStar(audience) {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(audience.id); setError('');
@@ -136,7 +148,7 @@ export function OutreachPanel({ onOpenPage }) {
           <div className="outreach-review-actions">{prospect.status === 'qualified' ? <>
             <button type="button" className="graph-button primary" disabled={!prospect.person || audiences.find(audience => audience.id === prospect.audience_id)?.status !== 'active'} onClick={() => openEditor({ type: 'prepare', record: prospect })}>Prepare message</button>
             {(data?.messages || []).some(message => message.page_slug === prospect.page_slug) ? <button type="button" className="outreach-text-button" onClick={() => setTab('activity')}>View contact history</button> : null}
-          </> : null}{prospect.status === 'pending' ? <><button type="button" className="graph-button primary" disabled={Boolean(busy) || !prospect.person} onClick={() => openEditor({ type: 'review', record: prospect, status: 'qualified' })}><Check size={15} />Qualify</button><button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect, status: 'rejected' })}><X size={15} />Not a fit</button></> : <button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect, status: 'pending' })}><RotateCcw size={15} />Review again</button>}</div>
+          </> : null}{prospect.status === 'pending' ? <><button type="button" className="graph-button primary" disabled={Boolean(busy) || !prospect.person} onClick={() => reviewProspect(prospect, 'qualified')}><Check size={15} />Qualify</button><button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => reviewProspect(prospect, 'rejected')}><X size={15} />Not a fit</button></> : <button type="button" className="graph-button" disabled={Boolean(busy)} onClick={() => reviewProspect(prospect, 'pending')}><RotateCcw size={15} />Review again</button>}<button type="button" className="outreach-text-button" disabled={Boolean(busy)} onClick={() => openEditor({ type: 'review', record: prospect })}>{prospect.review_note ? 'Edit note' : 'Add note'}</button></div>
         </article>)}</div> : <EmptyState title={prospects.length ? 'No prospects match these filters' : 'Your review queue is clear'} description={prospects.length ? 'Try another audience or review status.' : 'Add a person to an audience with evidence of why they fit.'} action={prospects.length ? <button type="button" className="graph-button" onClick={() => { setQuery(''); setAudienceFilter('all'); setStatusFilter('all'); }}>Clear filters</button> : null} />}
       </> : null}
     </div> : tab === 'people' || tab === 'organizations' ? <div id={`outreach-panel-${tab}`} role="tabpanel" aria-labelledby={`outreach-tab-${tab}`} className="outreach-view">
@@ -153,7 +165,7 @@ export function OutreachPanel({ onOpenPage }) {
     {editor?.type === 'cancel-draft' ? <CancelDraftEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'audience' ? <AudienceEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'prospect' ? <ProspectEditor audiences={audiences.filter(audience => audience.status === 'active')} initialAudience={audienceFilter === 'all' ? '' : audienceFilter} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
-    {editor?.type === 'review' ? <ReviewEditor record={editor.record} status={editor.status} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
+    {editor?.type === 'review' ? <ReviewEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
   </section></OutreachFeedbackProvider>;
 }
 
@@ -207,18 +219,18 @@ function ProspectEditor({ audiences, initialAudience, onClose, onSaved, opener }
   </Editor>;
 }
 
-function ReviewEditor({ record, status, onClose, onSaved, onReloaded, opener }) {
+function ReviewEditor({ record, onClose, onSaved, onReloaded, opener }) {
   const [current, setCurrent] = useState(record);
   const [note, setNote] = useState(record.review_note || '');
   const { saving, error, submit, savingRef, conflict, reloadLatest, notice } = useSubmit(onSaved);
   const reload = () => reloadLatest('prospects', record.id, latest => { setCurrent(latest); setNote(latest.review_note || ''); }, onReloaded);
-  const label = status === 'qualified' ? 'Qualify prospect' : status === 'rejected' ? 'Mark as not a fit' : 'Return to review';
-  return <Editor title={label} description={current.person?.title || current.page_slug} saving={saving} savingRef={savingRef} onClose={onClose} opener={opener}>
-    <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); submit('/prospects/review', { id: current.id, expected_revision: current.revision, status, review_note: note }); }}>
+  const label = 'Save note';
+  return <Editor title="Review note" description={current.person?.title || current.page_slug} saving={saving} savingRef={savingRef} onClose={onClose} opener={opener}>
+    <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); submit('/prospects/review', { id: current.id, expected_revision: current.revision, status: current.status, review_note: note }); }}>
       <p className="outreach-fit">{current.fit_reason}</p>
       <p className="meta">Current status: {STATUS_LABELS[current.status] || current.status}</p>
       <Field label="Review note (optional)"><textarea rows={3} maxLength={8000} value={note} disabled={saving} onChange={event => setNote(event.target.value)} /></Field>
-      <EditorFooter error={error} saving={saving} conflict={conflict} onReload={reload} notice={notice} disabled={status === 'qualified' && !current.person} label={label} />
+      <EditorFooter error={error} saving={saving} conflict={conflict} onReload={reload} notice={notice} label={label} />
     </form>
   </Editor>;
 }
