@@ -792,6 +792,7 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
         --danger: #fca5a5;
       }
       * { box-sizing: border-box; }
+      textarea { resize: none; }
       :focus, :focus-visible { outline: none; }
       body {
         font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif;
@@ -1084,7 +1085,7 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
       .overlay-enroll { display: grid; gap: 13px; padding: 17px; border-radius: 18px; }
       .overlay-section-head h2, .overlay-queue-head h2 { margin: 5px 0 0; font-size: 19px; letter-spacing: -0.02em; }
       .overlay-search { width: 100%; min-height: 40px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
-      .overlay-guidance { width: 100%; resize: vertical; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.5; }
+      .overlay-guidance { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.5; }
       .overlay-form-actions { display: flex; align-items: center; gap: 12px; }
       .overlay-inline-error { color: #fca5a5; font-size: 12px; }
       .overlay-candidate-list { display: grid; gap: 6px; max-height: 260px; overflow: auto; }
@@ -1236,7 +1237,7 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
       .deals-page .deal-teaser .graph-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 6px 10px; margin: 0; font-size: 12px; line-height: 18px; border-radius: 8px; white-space: nowrap; }
       .deals-page .deal-teaser-editor { display: grid; gap: 18px; padding: 0; border: 0; }
       .deals-page .deal-editor-label { display: grid; gap: 8px; font-size: 13px; line-height: 1.5; }
-      .deals-page .deal-editor-input { display: block; width: 100%; resize: vertical; line-height: 1.55; box-sizing: border-box; }
+      .deals-page .deal-editor-input { display: block; width: 100%; line-height: 1.55; box-sizing: border-box; }
       .deals-page .deal-teaser-editor [role="alert"] { display: grid; gap: 8px; }
       .deal-modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.62); backdrop-filter: blur(3px); animation: deal-modal-fade 160ms ease; }
       .deal-modal { position: fixed; z-index: 101; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; display: grid; gap: 20px; padding: 24px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 24px 72px rgba(0,0,0,0.35); animation: deal-modal-enter 160ms ease; }
@@ -1245,7 +1246,7 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
       .deal-modal-head p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
       .deal-modal .deal-teaser-editor { display: grid; gap: 18px; padding: 0; border: 0; }
       .deal-modal .deal-editor-label { display: grid; gap: 8px; font-size: 13px; font-weight: 500; }
-      .deal-modal .deal-editor-input { width: 100%; min-height: 128px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.6; }
+      .deal-modal .deal-editor-input { width: 100%; min-height: 128px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.6; }
       .deal-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
       .deal-modal .graph-button { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 8px 14px; border-radius: 6px; box-shadow: none; font: inherit; font-size: 13px; font-weight: 500; }
       .deal-modal .graph-button.destructive { background: #b91c1c; border-color: #b91c1c; color: #fff; }

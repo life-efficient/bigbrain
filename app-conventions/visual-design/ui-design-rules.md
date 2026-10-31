@@ -12,6 +12,10 @@ states.
 - Match the app's trigger, popup, border, spacing, hover, disabled, and selected-state treatment. Menus should handle viewport edges and scrolling without clipping.
 - Preserve accessible labels, keyboard navigation, typeahead where applicable, Escape dismissal, and focus restoration. Verify the open menu in the rendered app, not only the closed trigger.
 
+## Text Areas
+
+- Disable manual resizing for textareas across dashboard, overlays, and desktop onboarding. Set usable initial heights or rows and allow internal scrolling for longer content.
+
 ## Buttons
 
 - Shared action buttons align icons and labels with inline flex, centred alignment, a consistent 6px gap, and non-shrinking SVG icons. Do not rely on inline SVG baselines or whitespace in JSX for spacing.
