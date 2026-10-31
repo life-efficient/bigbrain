@@ -362,3 +362,5 @@ Audience cards show a Priority, Active or Paused status beside the title. Each c
 Outreach navigation uses Audiences, Organizations, People and Messages, in that order. Review organization qualification on organization cards and audience-specific person qualification on people cards. Messages shows delivery and response status separately with response-review actions and filters.
 
 People and organization directories use compact cards with names, role and company context where available, review status and right-aligned review icons. Clicking a card opens complete outreach details in the shared sidecar, including affiliations, fit evidence, notes and message preparation.
+
+Message cards keep person, channel, delivery and response status with the full text visible. A compact shared accept icon approves draft text without recording a send. Approval preserves the exact text and timestamp. Extra template, send and response evidence opens in the shared sidecar.

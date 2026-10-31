@@ -23,7 +23,7 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
   const [tab, setTab] = useState('audiences');
   const [audienceFilter, setAudienceFilter] = useState('all');
   const [editor, setEditor] = useState(null);
-  useEffect(() => { if (sidecarPreview?.kind === 'outreach-entity' && sidecarPreview.entityType !== tab) onOpenSidecar(null); }, [tab]);
+  useEffect(() => { if ((sidecarPreview?.kind === 'outreach-entity' && sidecarPreview.entityType !== tab) || (sidecarPreview?.kind === 'outreach-message' && tab !== 'messages')) onOpenSidecar(null); }, [tab]);
   const selectedAudienceId = sidecarPreview?.kind === 'outreach-audience' ? sidecarPreview.audienceId : null;
   useEffect(() => { if (tab !== 'audiences' && selectedAudienceId) onOpenSidecar(null); }, [tab, selectedAudienceId]);
   const audienceOpener = useRef(null);
@@ -165,7 +165,7 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
     </div> : tab === 'people' || tab === 'organizations' ? <div id={`outreach-panel-${tab}`} role="tabpanel" aria-labelledby={`outreach-tab-${tab}`} className="outreach-view">
       {loading && !data ? <LoadingCards /> : data ? <OutreachDirectory onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} renderProspectActions={renderProspectActions} filterContainer={filterContainer} key={tab} type={tab} data={data} onOpenPage={onOpenPage} busy={Boolean(busy)} audienceFilter={audienceFilter} onAudienceFilterChange={setAudienceFilter} renderProspectReview={renderProspectReview} onReviewOrganization={reviewOrganization} onAddProspect={() => openEditor({ type: 'prospect' })} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /> : null}
     </div> : <div id="outreach-panel-messages" role="tabpanel" aria-labelledby="outreach-tab-messages" className="outreach-view">
-      {loading && !data ? <LoadingCards /> : data ? <OutreachMessages filterContainer={filterContainer} messages={data.messages || []} audiences={audiences} onOpenPage={onOpenPage} onRecordSent={record => openEditor({ type: 'sent', record })} onReview={record => openEditor({ type: 'response', record })} onCancel={record => openEditor({ type: 'cancel-draft', record })} /> : null}
+      {loading && !data ? <LoadingCards /> : data ? <OutreachMessages onUpdated={refreshed} onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} filterContainer={filterContainer} messages={data.messages || []} audiences={audiences} onOpenPage={onOpenPage} onRecordSent={record => openEditor({ type: 'sent', record })} onReview={record => openEditor({ type: 'response', record })} onCancel={record => openEditor({ type: 'cancel-draft', record })} /> : null}
     </div>}
     {editor?.type === 'enrollment' ? <OutreachEnrollmentEditor type={editor.entityType} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
     {editor?.type === 'affiliation' ? <OutreachAffiliationEditor person={editor.person} data={data} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}

@@ -162,6 +162,9 @@ export const outreachStyles = `
 .outreach-stats-note { font-size:11px; line-height:1.5; margin:0; color:var(--muted); }
 .outreach-message-list { display:grid; gap:14px; }
 .outreach-message-card { display:grid; gap:14px; padding:20px; border:1px solid var(--line); border-radius:10px; background:var(--card); min-width:0; }
+.outreach-message-card.outreach-message-compact { padding:14px 16px; gap:10px; }
+.outreach-message-detail { display:grid; gap:16px; }
+.outreach-message-summary-actions { flex-wrap:wrap; justify-content:flex-end; }
 .outreach-message-person { display:grid; gap:5px; min-width:0; }
 .outreach-message-person button { font-size:15px; font-weight:600; }
 .outreach-exact-message { margin:0; padding:14px; border-radius:7px; background:var(--surface); white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; font-size:13px; color:var(--ink); }

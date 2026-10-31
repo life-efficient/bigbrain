@@ -1,5 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Check, ExternalLink, FileText, Pause, Pencil, Play, Plus, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ExternalLink, FileText, Info, Pause, Pencil, Play, Plus, X } from 'lucide-react';
+import { IconButton } from '../components/icon-button.jsx';
 import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, HeaderFilters, Field, useSubmit, request, safeUrl } from './outreach-controls.jsx';
 
@@ -82,32 +84,56 @@ export function PrepareMessageEditor({ prospect, templates, messages, onClose, o
   </Editor>;
 }
 
-export function OutreachMessages({ filterContainer, messages, audiences, onOpenPage, onRecordSent, onReview, onCancel }) {
+export function OutreachMessages({ filterContainer, messages, audiences, onOpenPage, onRecordSent, onReview, onCancel, onUpdated, onOpenSidecar, sidecarPreview, sidecarContainer }) {
   const [filter, setFilter] = useState('all');
   const [audience, setAudience] = useState('all');
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const [error, setError] = useState('');
+  const opener = useRef(null);
+  const selected = sidecarPreview?.kind === 'outreach-message' ? messages.find(message => message.id === sidecarPreview.messageId) : null;
+  useEffect(() => { if (selected) document.querySelector('.sidecar-close-button')?.focus(); else opener.current?.focus(); }, [selected?.id]);
+  async function approve(message) {
+    if (saving.current) return;
+    saving.current = true; setBusy(true); setError('');
+    try { onUpdated(await request('/messages/approve', { id: message.id, expected_revision: message.revision })); }
+    catch (cause) { setError(cause.message); }
+    finally { saving.current = false; setBusy(false); }
+  }
   const filtered = useMemo(() => messages.filter(message => (
     (audience === 'all' || message.audience_id === audience)
     && (filter === 'all' || (['unchecked', 'no_reply', 'replied'].includes(filter) ? message.status === 'sent' && (message.response_status || 'unchecked') === filter : message.status === filter))
   )).sort((a, b) => String(b.created_at || b.sent_at || '').localeCompare(String(a.created_at || a.sent_at || ''))), [messages, audience, filter]);
+  function details(message) {
+    const lastReview = message.reviews?.at(-1);
+    return <div className="outreach-message-detail">        <div className="outreach-card-heading"><div className="outreach-message-person"><button type="button" className="outreach-person-link" disabled={!message.person} onClick={() => onOpenPage?.(message.page_slug)}>{message.person?.title || message.page_slug}</button><span className="meta">{message.audience_name}</span></div><div className="outreach-review-actions"><span className="outreach-status">{message.status === 'sent' ? 'Sent' : message.status === 'cancelled' ? 'Cancelled' : 'Draft'}</span>{message.status === 'sent' ? <span className={`outreach-status ${message.response_status === 'replied' ? 'qualified' : ''}`}>{message.response_status === 'replied' ? 'Responded' : message.response_status === 'no_reply' ? 'No response' : 'Response unchecked'}</span> : null}</div></div>
+        <div className="outreach-prospect-meta"><span>{channelLabel(message.channel)}</span><span>{message.template_name} · v{message.template_revision}</span><span>{message.status === 'sent' ? `Sent ${formatTimestamp(message.sent_at)}` : `Prepared ${formatTimestamp(message.created_at)}`}</span></div>
+        <AnnotatedText type="message" record={message} field="message" text={message.message || message.template_body} label={`Message: ${message.person?.title || message.page_slug}`} className="outreach-exact-message" />
+        <ApplicableFeedback items={message.applicable_feedback || message.feedback_context || []} />
+        {message.status === 'sent' ? <div className="outreach-message-evidence"><div className="outreach-prospect-meta"><MessageLink value={message.recipient_url} label="Recipient" /><MessageLink value={message.thread_url} label="Conversation" />{message.last_checked_at ? <span>Last checked {formatTimestamp(message.last_checked_at)}</span> : null}</div>{lastReview?.outcome === 'unavailable' ? <p className="meta">Last check unavailable{lastReview.notes ? `: ${lastReview.notes}` : ''}</p> : null}</div> : null}
+        <details className="outreach-review-history outreach-message-details"><summary>Message details</summary><div>{message.approved_at ? <><h4>Approved {formatTimestamp(message.approved_at)}</h4>{message.approved_message ? <p className="outreach-exact-message">{message.approved_message}</p> : null}</> : null}{message.send_evidence ? <><h4>Send evidence</h4><p className="outreach-exact-message">{message.send_evidence}</p></> : null}<h4>Original template · {message.template_name} v{message.template_revision}</h4><p className="outreach-exact-message">{message.template_body}</p></div></details>
+        {message.reviews?.length ? <details className="outreach-review-history"><summary>Response history · {message.reviews.length}</summary>{[...message.reviews].reverse().map((review, index) => <div key={review.id || `${review.checked_at}-${index}`}><div className="outreach-card-heading"><strong>{review.outcome === 'unavailable' ? 'Unavailable' : RESPONSE_LABELS[review.outcome] || review.outcome}</strong><span className="meta">{formatTimestamp(review.checked_at)}</span></div>{review.response_text ? <p className="outreach-exact-message">{review.response_text}</p> : null}{review.response_at ? <span className="meta">Replied {formatTimestamp(review.response_at)}</span> : null}{review.notes ? <p className="meta">{review.notes}</p> : null}<MessageLink value={review.evidence_url} label="Review evidence" /></div>)}</details> : null}
+        <div className="outreach-message-actions">{message.status === 'draft' ? <><button type="button" className="graph-button" onClick={() => onCancel(message)}>Cancel draft</button><button type="button" className="graph-button primary" onClick={() => onRecordSent(message)}><Check size={15} />Record sent</button></> : message.status === 'sent' ? <button type="button" className="graph-button" onClick={() => onReview(message)}>Review response</button> : null}</div>
+</div>;
+  }
   return <>
     <HeaderFilters container={filterContainer}><div className="outreach-filters">
       <Select aria-label="Message audience" value={audience} onValueChange={setAudience} options={[{ value: 'all', label: 'All audiences' }, ...audiences.map(item => ({ value: item.id, label: item.name }))]} />
       <Select aria-label="Message status" value={filter} onValueChange={setFilter} options={[{ value: 'all', label: 'All messages' }, { value: 'draft', label: 'Drafts' }, { value: 'sent', label: 'Sent' }, { value: 'unchecked', label: 'Awaiting response review' }, { value: 'replied', label: 'Responded' }, { value: 'no_reply', label: 'No response' }, { value: 'cancelled', label: 'Cancelled' }]} />
     </div></HeaderFilters>
+    {error ? <p role="alert" className="outreach-inline-error">{error}</p> : null}
     <div className="outreach-section-meta"><span>{filtered.length} {filtered.length === 1 ? 'message' : 'messages'}</span></div>
     {filtered.length ? <div className="outreach-message-list">{filtered.map(message => {
-      const lastReview = message.reviews?.at(-1);
-      return <article className="outreach-message-card" key={message.id}>
-        <div className="outreach-card-heading"><div className="outreach-message-person"><button type="button" className="outreach-person-link" disabled={!message.person} onClick={() => onOpenPage?.(message.page_slug)}>{message.person?.title || message.page_slug}</button><span className="meta">{message.audience_name}</span></div><div className="outreach-review-actions"><span className="outreach-status">{message.status === 'sent' ? 'Sent' : message.status === 'cancelled' ? 'Cancelled' : 'Draft'}</span>{message.status === 'sent' ? <span className={`outreach-status ${message.response_status === 'replied' ? 'qualified' : ''}`}>{message.response_status === 'replied' ? 'Responded' : message.response_status === 'no_reply' ? 'No response' : 'Response unchecked'}</span> : null}</div></div>
-        <div className="outreach-prospect-meta"><span>{channelLabel(message.channel)}</span><span>{message.template_name} · v{message.template_revision}</span><span>{message.status === 'sent' ? `Sent ${formatTimestamp(message.sent_at)}` : `Prepared ${formatTimestamp(message.created_at)}`}</span></div>
+      return <article className="outreach-message-card outreach-message-compact" key={message.id}>
+        <div className="outreach-card-heading"><div className="outreach-message-person"><button type="button" className="outreach-person-link" disabled={!message.person} onClick={() => onOpenPage?.(message.page_slug)}>{message.person?.title || message.page_slug}</button><span className="meta">{channelLabel(message.channel)}</span></div>
+          <div className="outreach-review-actions outreach-message-summary-actions"><span className="outreach-status">{message.status === 'sent' ? 'Sent' : message.status === 'cancelled' ? 'Cancelled' : message.approval_status === 'approved' ? 'Draft · approved' : 'Draft'}</span><span className={`outreach-status ${message.response_status === 'replied' && message.status === 'sent' ? 'qualified' : ''}`}>{message.status === 'sent' ? RESPONSE_LABELS[message.response_status] || 'Unchecked' : 'No response yet'}</span>
+          {message.status === 'draft' && message.approval_status !== 'approved' ? <IconButton size="sm" aria-label={`Approve message for ${message.person?.title || message.page_slug}`} title="Approve draft" disabled={busy} onClick={() => approve(message)}><Check size={13} /></IconButton> : null}
+          <IconButton size="sm" aria-label={`Message details for ${message.person?.title || message.page_slug}`} title="Message details" onClick={event => { opener.current = event.currentTarget; onOpenSidecar({ status: 'overlay', kind: 'outreach-message', messageId: message.id, title: message.person?.title || message.page_slug }); }}><Info size={13} /></IconButton></div>
+        </div>
         <AnnotatedText type="message" record={message} field="message" text={message.message || message.template_body} label={`Message: ${message.person?.title || message.page_slug}`} className="outreach-exact-message" />
-        <ApplicableFeedback items={message.applicable_feedback || message.feedback_context || []} />
-        {message.status === 'sent' ? <div className="outreach-message-evidence"><div className="outreach-prospect-meta"><MessageLink value={message.recipient_url} label="Recipient" /><MessageLink value={message.thread_url} label="Conversation" />{message.last_checked_at ? <span>Last checked {formatTimestamp(message.last_checked_at)}</span> : null}</div>{lastReview?.outcome === 'unavailable' ? <p className="meta">Last check unavailable{lastReview.notes ? `: ${lastReview.notes}` : ''}</p> : null}</div> : null}
-        <details className="outreach-review-history outreach-message-details"><summary>Message details</summary><div>{message.send_evidence ? <><h4>Send evidence</h4><p className="outreach-exact-message">{message.send_evidence}</p></> : null}<h4>Original template · {message.template_name} v{message.template_revision}</h4><p className="outreach-exact-message">{message.template_body}</p></div></details>
-        {message.reviews?.length ? <details className="outreach-review-history"><summary>Response history · {message.reviews.length}</summary>{[...message.reviews].reverse().map((review, index) => <div key={review.id || `${review.checked_at}-${index}`}><div className="outreach-card-heading"><strong>{review.outcome === 'unavailable' ? 'Unavailable' : RESPONSE_LABELS[review.outcome] || review.outcome}</strong><span className="meta">{formatTimestamp(review.checked_at)}</span></div>{review.response_text ? <p className="outreach-exact-message">{review.response_text}</p> : null}{review.response_at ? <span className="meta">Replied {formatTimestamp(review.response_at)}</span> : null}{review.notes ? <p className="meta">{review.notes}</p> : null}<MessageLink value={review.evidence_url} label="Review evidence" /></div>)}</details> : null}
-        <div className="outreach-message-actions">{message.status === 'draft' ? <><button type="button" className="graph-button" onClick={() => onCancel(message)}>Cancel draft</button><button type="button" className="graph-button primary" onClick={() => onRecordSent(message)}><Check size={15} />Record sent</button></> : message.status === 'sent' ? <button type="button" className="graph-button" onClick={() => onReview(message)}>Review response</button> : null}</div>
       </article>;
     })}</div> : <div className="outreach-empty"><FileText size={24} /><h2>{messages.length ? 'No matching messages' : 'No messages yet'}</h2><p>{messages.length ? 'Try another audience or status.' : 'Prepare a message from a qualified prospect to start tracking messages.'}</p></div>}
+    {selected && sidecarContainer ? createPortal(details(selected), sidecarContainer) : null}
   </>;
 }
 
