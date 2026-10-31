@@ -75,6 +75,7 @@ export const outreachStyles = `
 .outreach-text-button { font-size:12px; }
 .outreach-text-button span { color:var(--muted); }
 .outreach-text-button:hover,.outreach-person-link:hover { text-decoration:underline; text-underline-offset:3px; }
+.outreach-audience-card .outreach-audience-open:hover { text-decoration:none; }
 .outreach-text-button:focus-visible,.outreach-person-link:focus-visible { color:var(--muted); }
 .outreach-filters { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .outreach-filters .shadcn-select-trigger { max-width:300px; }
