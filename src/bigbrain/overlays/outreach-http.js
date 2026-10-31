@@ -1,10 +1,16 @@
-import { listPages } from '../db.js';
+import { getPagesBySlugs, listPages } from '../db.js';
 import {
   buildOutreachPayload,
   createOutreachAudience,
   updateOutreachAudience,
   addOutreachProspect,
   reviewOutreachProspect,
+  createOutreachTemplate,
+  updateOutreachTemplate,
+  sampleOutreachMessage,
+  recordOutreachSent,
+  reviewOutreachResponse,
+  cancelOutreachMessage,
 } from './outreach.js';
 
 const mutations = {
@@ -12,6 +18,12 @@ const mutations = {
   '/audiences/update': updateOutreachAudience,
   '/prospects': addOutreachProspect,
   '/prospects/review': reviewOutreachProspect,
+  '/templates': createOutreachTemplate,
+  '/templates/update': updateOutreachTemplate,
+  '/messages/sample': sampleOutreachMessage,
+  '/messages/sent': recordOutreachSent,
+  '/messages/review': reviewOutreachResponse,
+  '/messages/cancel': cancelOutreachMessage,
 };
 
 export async function handleOutreachRequest(config, db, req, url, { actor = null, readJsonRequest } = {}) {
@@ -19,8 +31,13 @@ export async function handleOutreachRequest(config, db, req, url, { actor = null
   if (route === '' || route === '/people') {
     if (req.method !== 'GET') throw httpError(405, 'Outreach reads require GET.');
     if (route === '/people') {
-      const people = await listPages(db, { type: 'people' });
-      return { people: people.filter((page) => page.page_kind !== 'attachment' && !page.slug.includes('/.raw/'))
+      const candidates = await listPages(db, { type: 'people' });
+      const people = [];
+      for (let offset = 0; offset < candidates.length; offset += 500) {
+        people.push(...await getPagesBySlugs(db, candidates.slice(offset, offset + 500).map((page) => page.slug)));
+      }
+      return { people: people.filter((page) => page.page_kind === 'canonical' && page.slug.startsWith('people/') && !page.slug.includes('/.raw/'))
+        .sort((a, b) => a.title.localeCompare(b.title))
         .map(({ slug, title, summary }) => ({ slug, title, summary })) };
     }
     return buildOutreachPayload(config, db, { actor });

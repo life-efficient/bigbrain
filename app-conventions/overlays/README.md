@@ -41,7 +41,7 @@ skill, and dashboard experience.
 
 ## Outreach
 
-Outreach lives at `/overlays/outreach`, with Audiences and Review queue views.
+Outreach lives at `/overlays/outreach`, with Audiences, Review queue and Activity views.
 Display audiences as a single-column list of full-width cards at every viewport size.
 Cards start collapsed, showing only name, description and prospect count. Clicking
 the card or activating it with the keyboard reveals criteria and management actions.
@@ -54,8 +54,8 @@ for the selected Brain, never through hardcoded personal defaults in the app.
 Audiences hold a name, description, inclusion and exclusion criteria, a reason
 to connect, channel and active/paused state. LinkedIn is the initial channel.
 Pausing stops new prospect additions while retaining existing review history.
-Schedules, discovery execution, message drafting and sending are separate future
-capabilities; do not display controls that suggest they already run.
+Schedules, discovery execution and sending are separate future capabilities;
+do not display controls that suggest they already run.
 
 Prospects reference canonical people pages, with audience membership, fit
 evidence, source link, discovery date and a pending/qualified/rejected decision.
@@ -69,6 +69,39 @@ Writes reject stale revisions. Failed forms preserve their drafts; refresh the
 record before retrying a conflicting edit. Use shared accessible dropdown and
 dialog primitives. Test persistence, member isolation, duplicate additions,
 concurrent reviews and rendered keyboard interactions with synthetic people.
+
+### Templates and activity
+
+Each audience can have multiple named, channel-specific message templates.
+Templates can be edited or paused. Preparing a message samples uniformly from
+active templates matching that audience and channel. Persist the selected draft
+with an idempotent request ID, canonical person link and immutable template ID,
+revision, name and body snapshot. Retrying preparation must not sample again.
+Never modify an old draft or sent-message attribution when a template is edited.
+
+The Activity view keeps drafts, cancelled drafts, confirmed sent messages and
+response reviews. Prevent duplicate initial-contact drafts across audiences for
+the same person and channel. Cancelling an unsent draft preserves its history
+and permits a replacement. A confirmed send cannot be cancelled or rewritten.
+
+Record sent captures an outreach message already sent elsewhere; it does not
+send anything. Record the channel, recipient address/profile, exact final text,
+sent timestamp, conversation link when available and confirmation evidence.
+Keep the original template snapshot distinct from the actual personalized text.
+Require confirmation before counting a draft as sent. Repeated identical logs
+must not create duplicate sends or inflate effectiveness metrics.
+
+Response review uses the recorded person, channel, message and conversation to
+check for a reply. Append dated, evidence-backed reviews. Distinguish unchecked,
+no reply observed and replied; an unavailable check is not proof of no reply.
+Preserve a confirmed reply through later failed checks. Manual reviews are
+supported here; there is no automatic inbox polling in this increment.
+
+Show descriptive template statistics by revision: confirmed sends, replies,
+reviewed messages and unchecked messages. Reply rate is replies divided by
+reviewed sent messages, with no rate when that denominator is zero. Do not label
+one variant a winner or count unchecked contacts as nonresponses. These are
+observational counts, not a controlled experiment or a fixed-window comparison.
 
 ## Deals
 
