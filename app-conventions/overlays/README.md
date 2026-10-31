@@ -356,3 +356,5 @@ No private field fallback, raw attachment creation, publishing or external uploa
 occurs. List/kanban layout and selection remain client state; callers express an
 export selection explicitly. Use ordinary canonical page creation tools to create
 new deals or introductions, then read the overlay for their current snapshots.
+
+Audience cards show a Priority, Active or Paused status beside the title. The side panel and audience editor use the shared status selector. Priority audiences are eligible for prospecting and message preparation, like Active audiences. Starring remains an independent list preference.

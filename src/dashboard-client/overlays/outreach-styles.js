@@ -59,6 +59,7 @@ export const outreachStyles = `
 .outreach-description { color:var(--muted); }
 .outreach-status { display:inline-flex; align-items:center; white-space:nowrap; font-size:11px; font-weight:500; line-height:1.5; padding:3px 8px; border-radius:5px; background:var(--surface); color:var(--muted); }
 .outreach-status.active,.outreach-status.qualified { color:#9bceb4; background:rgba(95,157,124,.12); }
+.outreach-status.priority { color:#e2c582; background:rgba(190,151,67,.14); }
 .outreach-status.pending { color:var(--ink); }
 .outreach-criteria { margin:0; display:grid; gap:6px; }
 .outreach-criteria dt { font-size:11px; font-weight:600; color:var(--muted); margin-top:6px; }
