@@ -70,6 +70,11 @@ test('Outreach messaging HTTP preserves sampled attribution, confirmed sends, an
       sent_at: new Date().toISOString(), send_evidence: 'Sent text visible in the recipient thread.',
     };
     await api('/messages/sent', { ...send, sent_at: null }, 400);
+    await api('/messages/sent', { ...send, sent_at: send.sent_at.replace(/Z$/, '') }, 400);
+    await api('/messages/sent', { ...send, sent_at: '2026-02-30T10:00:00.000Z' }, 400);
+    await api('/messages/sent', { ...send, sent_at: '2020-01-01T10:00:00.000Z' }, 400);
+    // Logging confirms past reality even if qualification changed after the send.
+    await api('/prospects/review', { id: prospect.id, expected_revision: 2, status: 'rejected', review_note: 'New information after sending.' });
     payload = await api('/messages/sent', send);
     const sent = payload.messages.find((row) => row.id === draft.id);
     assert.equal(sent.message, send.message);
@@ -94,6 +99,7 @@ test('Outreach messaging HTTP preserves sampled attribution, confirmed sends, an
     assert.equal(payload.messages[0].response_status, 'unchecked');
     assert.equal(payload.messages[0].reviews[0].outcome, 'unavailable');
     assert.equal(stats(payload).reviewed, 0);
+    await api('/messages/review', { ...review, expected_revision: payload.messages[0].revision, checked_at: '2020-01-01T10:00:00.000Z' }, 400);
     await api('/messages/review', { ...review, outcome: 'no_reply' }, 409);
     payload = await api('/messages/review', {
       ...review, expected_revision: payload.messages[0].revision, outcome: 'no_reply',
