@@ -42,6 +42,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   for (let offset = 0; offset < slugs.length; offset += 500) {
     pages.push(...await getPagesBySlugs(db, slugs.slice(offset, offset + 500)));
   }
+  const contacts = new Map(pages.filter(isPerson).map(page => [page.slug, outreachContactChannels(page, prospectRecords.filter(record => record.data.page_slug === page.slug).map(record => record.data), messageRecords.filter(record => record.data.page_slug === page.slug).map(record => record.data))]));
   const pageMap = new Map(pages.filter(isPerson).map((page) => [page.slug, page]));
   const prospects = prospectRecords.map((record) => {
     const row = response(record);
@@ -49,7 +50,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
     return {
       ...row,
       audience_name: audienceMap.get(row.audience_id)?.name || '',
-      person: person ? { slug: person.slug, title: person.title, summary: person.summary || '' } : null,
+      person: person ? { slug: person.slug, title: person.title, summary: person.summary || '', contact_channels: contacts.get(person.slug) || [] } : null,
     };
   }).sort((a, b) => b.discovered_at.localeCompare(a.discovered_at) || a.id.localeCompare(b.id));
   const templates = templateRecords.map(response).sort((a, b) => a.name.localeCompare(b.name));
@@ -59,10 +60,10 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
     return {
       ...row,
       audience_name: audienceMap.get(row.audience_id)?.name || '',
-      person: person ? { slug: person.slug, title: person.title, summary: person.summary || '' } : null,
+      person: person ? { slug: person.slug, title: person.title, summary: person.summary || '', contact_channels: contacts.get(person.slug) || [] } : null,
     };
   }).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
-  const directory = outreachDirectory(pages, entityRecords, prospects, messages, affiliations);
+  const directory = outreachDirectory(pages, entityRecords, prospects, messages, affiliations, contacts);
   return {
     overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 4 },
     ...directory,
@@ -253,7 +254,55 @@ async function enrollEntity(tx, owner, slug, now) {
   return save(tx, owner, 'entity', slug, { page_slug: slug, page_type: page.type, ...(isOrganization(page) ? { status: 'pending', review_note: '', reviewed_at: null } : {}), revision: 1 }, now);
 }
 
-function outreachDirectory(pages, entityRecords, prospects, messages, affiliations) {
+// Contact routes are attributed fields, never guessed from names or arbitrary links.
+export function outreachContactChannels(page, prospects = [], messages = []) {
+  const found = new Map();
+  function add(value, source, evidence = {}) {
+    if (typeof value !== 'string') return;
+    const raw = value.trim();
+    if (/^(?:mailto:)?[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/i.test(raw)) {
+      const email = raw.replace(/^mailto:/i, '').toLowerCase();
+      found.set(`email:${email}`, found.get(`email:${email}`) || { channel: 'email', label: 'Email', value: email, url: `mailto:${email}`, source, ...evidence });
+      return;
+    }
+    let url;
+    try { url = new URL(raw); } catch { return; }
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return;
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    let channel, label, normalized;
+    if ((host === 'linkedin.com' || /^[a-z]{2}\.linkedin\.com$/.test(host)) && /^\/in\/[^/]+(?:\/[a-z]{2})?\/?$/i.test(url.pathname)) {
+      channel = 'linkedin'; label = 'LinkedIn'; normalized = `https://www.linkedin.com${`/in/${url.pathname.split('/')[2]}`}/`;
+    } else if (['x.com', 'twitter.com', 'mobile.twitter.com'].includes(host) && /^\/[a-zA-Z0-9_]{1,15}\/?$/.test(url.pathname)
+      && !['home', 'search', 'explore', 'intent', 'share', 'settings', 'messages', 'notifications', 'i', 'compose'].includes(url.pathname.split('/')[1].toLowerCase())) {
+      channel = 'x'; label = 'X'; normalized = `https://x.com/${url.pathname.split('/')[1].toLowerCase()}`;
+    }
+    if (channel) {
+      const key = `${channel}:${normalized.toLowerCase()}`;
+      if (!found.has(key)) found.set(key, { channel, label, value: normalized, url: normalized, source, ...evidence });
+    }
+  }
+  function values(value) {
+    if (typeof value === 'string') add(value, 'canonical_page');
+    else if (Array.isArray(value)) value.forEach(values);
+    else if (value && typeof value === 'object') {
+      if (typeof value.value === 'string' && ['linkedin', 'x', 'twitter', 'email'].includes(value.type || value.channel)) add(value.value, 'canonical_page', { ...(value.verified_at ? { verified_at: value.verified_at } : {}), ...(value.primary === true ? { primary: true } : {}) });
+      for (const [key, item] of Object.entries(value)) if (/^(?:linkedin|linkedin_url|x|x_url|twitter|twitter_url|email|emails|url|href|value|contact_channels|contacts|profiles|socials|contact)$/i.test(key)) values(item);
+    }
+  }
+  let metadata = page?.frontmatter_json;
+  if (typeof metadata === 'string') { try { metadata = JSON.parse(metadata); } catch { metadata = {}; } }
+  values(metadata);
+  // Only explicit contact rows, not reference lists, biographies of others or source citations.
+  for (const line of String(page?.compiled_truth || '').split('\n')) {
+    if (!/^\s*(?:[-*]\s+|\|\s*)?(?:\*\*)?(?:personal\s+)?(?:linkedin|x|twitter|e-?mail|public profile|contact channels?)\b(?:\*\*)?\s*[:|]/i.test(line)) continue;
+    for (const match of line.matchAll(/https?:\/\/[^\s<>)\]|]+|(?:mailto:)?[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)) add(match[0].replace(/[.,;]+$/, ''), 'canonical_page');
+  }
+  for (const prospect of prospects) add(prospect.source_url, 'prospect_source');
+  for (const message of messages) add(message.recipient_url, 'message_recipient');
+  return [...found.values()].sort((a, b) => ['linkedin', 'x', 'email'].indexOf(a.channel) - ['linkedin', 'x', 'email'].indexOf(b.channel) || a.url.localeCompare(b.url));
+}
+
+function outreachDirectory(pages, entityRecords, prospects, messages, affiliations, contacts) {
   const pageMap = new Map(pages.map(page => [page.slug, page]));
   const members = new Map(entityRecords.map(record => [record.data.page_slug, response(record)]));
   // Legacy memberships remain visible without making a read perform migration.
@@ -262,13 +311,13 @@ function outreachDirectory(pages, entityRecords, prospects, messages, affiliatio
   }
   const brief = slug => {
     const page = pageMap.get(slug);
-    return isPerson(page) || isOrganization(page) ? { slug, title: page.title, summary: page.summary || '' } : null;
+    return isPerson(page) || isOrganization(page) ? { slug, title: page.title, summary: page.summary || '', ...(isPerson(page) ? { contact_channels: contacts.get(slug) || [] } : {}) } : null;
   };
   const active = affiliations.filter(row => row.status === 'active');
   const personRows = [...members.values()].filter(row => row.page_type === 'people').map(row => {
     const links = active.filter(link => link.person_slug === row.page_slug);
     const matches = prospects.filter(prospect => prospect.page_slug === row.page_slug);
-    return { ...row, page: brief(row.page_slug), organization_slugs: links.map(link => link.organization_slug),
+    return { ...row, page: brief(row.page_slug), contact_channels: contacts.get(row.page_slug) || [], organization_slugs: links.map(link => link.organization_slug),
       organizations: links.map(link => ({ ...(brief(link.organization_slug) || { slug: link.organization_slug, title: 'Organization unavailable', summary: '' }), role: link.role, source_url: link.source_url })),
       audiences: [...new Map(matches.map(prospect => [prospect.audience_id, { id: prospect.audience_id, name: prospect.audience_name }])).values()],
       prospect_count: matches.length, message_count: messages.filter(message => message.page_slug === row.page_slug).length,

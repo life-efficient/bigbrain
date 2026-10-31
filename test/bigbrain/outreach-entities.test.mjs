@@ -119,3 +119,37 @@ test('Organization review persists notes with revision and owner guards and reje
     assert.equal(organization.page, null);
   } finally { f.db.raw.close(); await fs.rm(f.root, { recursive: true, force: true }); }
 });
+
+test('Contact routes use attributed personal fields, normalize profiles and exclude unrelated or unsafe links', async () => {
+  const { outreachContactChannels } = await import('../../src/bigbrain/overlays/outreach.js');
+  const channels = outreachContactChannels({ frontmatter_json: JSON.stringify({
+    contact_channels: [{ type: 'linkedin', value: 'https://sa.linkedin.com/in/alice/ar', verified_at: '2026-10-31', primary: true }],
+    socials: { x: 'https://twitter.com/Alice_Investor?ref=source' },
+    email: 'Alice@Example.com',
+    unrelated: 'https://linkedin.com/in/bob/',
+  }), compiled_truth: 'LinkedIn: https://www.linkedin.com/in/alice/\n- Email: second@example.com\nMet Bob https://linkedin.com/in/bob/\nSource: https://x.com/someoneelse\nX: https://x.com/home\nLinkedIn: https://linkedin.com/company/acme\nEmail: javascript:alert(1)' },
+  [{ source_url: 'https://linkedin.com/in/alice/' }, { source_url: 'https://x.com/alice/status/123' }],
+  [{ recipient_url: 'mailto:alice@example.com' }]);
+  assert.equal(channels.length, 4);
+  assert.equal(channels[0].url, 'https://www.linkedin.com/in/alice/');
+  assert.equal(channels[0].primary, true);
+  assert.equal(channels[0].verified_at, '2026-10-31');
+  assert.equal(channels[1].url, 'https://x.com/alice_investor');
+  assert.deepEqual(channels.filter(channel => channel.channel === 'email').map(channel => channel.url), ['mailto:alice@example.com', 'mailto:second@example.com']);
+  assert.ok(channels.every(channel => channel.source === 'canonical_page'));
+});
+
+test('People payload derives canonical and prospect contact routes without writing inferred data', async () => {
+  const f = await fixture();
+  try {
+    f.db.raw.prepare('UPDATE pages SET frontmatter_json = ? WHERE slug = ?').run(JSON.stringify({ contact_channels: [{ type: 'x', value: 'https://x.com/alice' }] }), 'people/alice');
+    await createOutreachAudience(f.db, { id: 'contacts', name: 'Contacts', description: 'Contacts' });
+    await addOutreachProspect(f.db, { audience_id: 'contacts', page_slug: 'people/alice', fit_reason: 'Investor', source_url: 'https://linkedin.com/in/alice/' });
+    const payload = await buildOutreachPayload(f.config, f.db);
+    assert.deepEqual(payload.people[0].contact_channels.map(item => item.channel), ['linkedin', 'x']);
+    assert.equal(payload.people[0].contact_channels[0].source, 'prospect_source');
+    assert.deepEqual(payload.prospects[0].person.contact_channels, payload.people[0].contact_channels);
+    assert.deepEqual(payload.people[0].page.contact_channels, payload.people[0].contact_channels);
+    assert.deepEqual(JSON.parse(f.db.raw.prepare('SELECT frontmatter_json FROM pages WHERE slug = ?').get('people/alice').frontmatter_json), { contact_channels: [{ type: 'x', value: 'https://x.com/alice' }] });
+  } finally { f.db.raw.close(); await fs.rm(f.root, { recursive: true, force: true }); }
+});
