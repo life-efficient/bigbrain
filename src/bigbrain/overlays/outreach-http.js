@@ -13,9 +13,13 @@ import {
   cancelOutreachMessage,
   createOutreachAnnotation,
   updateOutreachAnnotationStatus,
+  enrollOutreachEntity, migrateOutreachEntities, setOutreachAffiliation,
 } from './outreach.js';
 
 const mutations = {
+  '/entities/enroll': enrollOutreachEntity,
+  '/entities/migrate': migrateOutreachEntities,
+  '/affiliations': setOutreachAffiliation,
   '/audiences': createOutreachAudience,
   '/audiences/update': updateOutreachAudience,
   '/prospects': addOutreachProspect,
@@ -32,17 +36,20 @@ const mutations = {
 
 export async function handleOutreachRequest(config, db, req, url, { actor = null, readJsonRequest } = {}) {
   const route = url.pathname.slice('/api/overlays/outreach'.length);
-  if (route === '' || route === '/people') {
+  if (route === '' || route === '/people' || route === '/entities/candidates') {
     if (req.method !== 'GET') throw httpError(405, 'Outreach reads require GET.');
-    if (route === '/people') {
-      const candidates = await listPages(db, { type: 'people' });
+    if (route === '/people' || route === '/entities/candidates') {
+      const type = route === '/people' ? 'people' : url.searchParams.get('type');
+      if (!['people', 'organizations'].includes(type)) throw httpError(400, 'Choose people or organizations.');
+      const candidates = await listPages(db, { type });
       const people = [];
       for (let offset = 0; offset < candidates.length; offset += 500) {
         people.push(...await getPagesBySlugs(db, candidates.slice(offset, offset + 500).map((page) => page.slug)));
       }
-      return { people: people.filter((page) => page.page_kind === 'canonical' && page.slug.startsWith('people/') && !page.slug.includes('/.raw/'))
+      const entries = people.filter((page) => page.page_kind === 'canonical' && page.slug.startsWith(`${type}/`) && !page.slug.includes('/.raw/'))
         .sort((a, b) => a.title.localeCompare(b.title))
-        .map(({ slug, title, summary }) => ({ slug, title, summary })) };
+        .map(({ slug, title, summary }) => ({ slug, title, summary }));
+      return route === '/people' ? { people: entries } : { pages: entries };
     }
     return buildOutreachPayload(config, db, { actor });
   }

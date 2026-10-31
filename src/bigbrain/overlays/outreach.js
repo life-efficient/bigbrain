@@ -5,6 +5,13 @@ import { normalizeCanonicalPageSlug } from '../page-links.js';
 import { getOverlayRecord, listOverlayRecords, upsertOverlayRecord, withOverlayTransaction } from '../overlay-store.js';
 
 export const OUTREACH_OVERLAY_ID = 'outreach';
+export const OUTREACH_ENTITY_SCHEMA = Object.freeze({
+  version: 1,
+  storage: 'overlay_records',
+  owner_scope: 'brain_and_member',
+  entity: { record_type: 'entity', scope_key: 'canonical_page_slug', fields: ['page_slug', 'page_type', 'revision'] },
+  affiliation: { record_type: 'affiliation', scope_key: 'person_organization_pair_hash', fields: ['person_slug', 'organization_slug', 'role', 'source_url', 'status', 'history', 'revision'], statuses: ['active', 'ended'] },
+});
 const writes = new WeakMap();
 
 export function outreachOwnerKey(actor = null) {
@@ -13,14 +20,16 @@ export function outreachOwnerKey(actor = null) {
 
 export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   const owner = outreachOwnerKey(actor);
-  const [audienceRecords, prospectRecords, templateRecords, messageRecords, annotationRecords] = await Promise.all([
+  const [audienceRecords, prospectRecords, templateRecords, messageRecords, annotationRecords, entityRecords, affiliationRecords] = await Promise.all([
     listAll(db, owner, 'audience'), listAll(db, owner, 'prospect'),
     listAll(db, owner, 'template'), listAll(db, owner, 'message'), listAll(db, owner, 'annotation'),
+    listAll(db, owner, 'entity'), listAll(db, owner, 'affiliation'),
   ]);
   const annotations = annotationRecords.map(response).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
   const audiences = audienceRecords.map(response).sort((a, b) => a.name.localeCompare(b.name));
   const audienceMap = new Map(audiences.map((row) => [row.id, row]));
-  const slugs = [...new Set([...prospectRecords, ...messageRecords].map((record) => record.data.page_slug))];
+  const affiliations = affiliationRecords.map(response);
+  const slugs = [...new Set([...prospectRecords, ...messageRecords, ...entityRecords].map((record) => record.data.page_slug).concat(affiliations.flatMap(row => [row.person_slug, row.organization_slug])))];
   const pages = [];
   for (let offset = 0; offset < slugs.length; offset += 500) {
     pages.push(...await getPagesBySlugs(db, slugs.slice(offset, offset + 500)));
@@ -45,8 +54,12 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
       person: person ? { slug: person.slug, title: person.title, summary: person.summary || '' } : null,
     };
   }).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
+  const directory = outreachDirectory(pages, entityRecords, prospects, messages, affiliations);
   return {
-    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 3 },
+    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 4 },
+    ...directory,
+    entity_schema: OUTREACH_ENTITY_SCHEMA,
+    affiliations,
     brain: { brain_id: config.brainId, brain_name: config.brainName },
     audiences: audiences.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, { audience_id: row.id }) })),
     prospects: prospects.map((row) => ({ ...row, applicable_feedback: relevantFeedback(annotations, row) })),
@@ -101,8 +114,12 @@ export async function addOutreachProspect(db, input, { actor = null, now = new D
     const page = await getPageRecord(tx, pageSlug);
     if (!isPerson(page)) throw problem('Choose an existing canonical person page.', 400);
     const existing = await get(tx, owner, 'prospect', id);
-    if (existing) return response(existing);
+    if (existing) {
+      await enrollEntity(tx, owner, pageSlug, now);
+      return response(existing);
+    }
     if (audience.data.status === 'paused') throw problem('Resume this audience before adding prospects.', 409);
+    await enrollEntity(tx, owner, pageSlug, now);
     return save(tx, owner, 'prospect', id, {
       audience_id: audienceId,
       page_slug: pageSlug,
@@ -137,6 +154,108 @@ export async function reviewOutreachProspect(db, input, { actor = null, now = ne
       revision: existing.data.revision + 1,
     }, now);
   });
+}
+
+// Membership is page-scoped overlay state. Canonical names and summaries are
+// always hydrated from pages and never copied into overlay records.
+export async function enrollOutreachEntity(db, input, { actor = null, now = new Date() } = {}) {
+  const slug = entitySlug(input?.page_slug);
+  const owner = outreachOwnerKey(actor);
+  return mutate(db, owner, tx => enrollEntity(tx, owner, slug, now));
+}
+
+export async function migrateOutreachEntities(db, _input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  return mutate(db, owner, async tx => {
+    const records = [...await listAll(tx, owner, 'prospect'), ...await listAll(tx, owner, 'message')];
+    let enrolled = 0;
+    for (const slug of new Set(records.map(row => row.data.page_slug))) {
+      if (!isPerson(await getPageRecord(tx, slug))) continue;
+      if (!await get(tx, owner, 'entity', slug)) { await enrollEntity(tx, owner, slug, now); enrolled++; }
+    }
+    return { enrolled };
+  });
+}
+
+export async function setOutreachAffiliation(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const personSlug = entitySlug(input?.person_slug);
+  const organizationSlug = entitySlug(input?.organization_slug);
+  const role = text(input?.role, 'Role', { max: 200 });
+  const sourceUrl = httpUrl(input?.source_url);
+  const status = choice(input?.status ?? 'active', ['active', 'ended'], 'Affiliation status');
+  const id = createHash('sha256').update(`${personSlug}\0${organizationSlug}`).digest('hex');
+  return mutate(db, owner, async tx => {
+    if (!isPerson(await getPageRecord(tx, personSlug))) throw problem('Choose an existing canonical person page.', 400);
+    if (!isOrganization(await getPageRecord(tx, organizationSlug))) throw problem('Choose an existing canonical organization page.', 400);
+    const existing = await get(tx, owner, 'affiliation', id);
+    if (existing) {
+      if (input?.expected_revision == null && existing.data.role === role && existing.data.source_url === sourceUrl && existing.data.status === status) return response(existing);
+      checkRevision(existing, input?.expected_revision);
+    } else if (input?.expected_revision != null) {
+      throw problem('This affiliation no longer exists. Refresh and try again.', 409);
+    }
+    await enrollEntity(tx, owner, personSlug, now);
+    await enrollEntity(tx, owner, organizationSlug, now);
+    const history = existing ? [...(existing.data.history || []), {
+      role: existing.data.role, source_url: existing.data.source_url, status: existing.data.status,
+      revision: existing.data.revision, recorded_at: existing.updated_at,
+    }] : [];
+    return save(tx, owner, 'affiliation', id, {
+      person_slug: personSlug, organization_slug: organizationSlug,
+      role, source_url: sourceUrl, status, history, revision: (existing?.data.revision || 0) + 1,
+    }, now);
+  });
+}
+
+function entitySlug(value) {
+  try { return normalizeCanonicalPageSlug(value); }
+  catch { throw problem('Choose an existing canonical person or organization page.', 400); }
+}
+
+function isOrganization(page) {
+  return page?.type === 'organizations' && page.page_kind === 'canonical' && page.slug?.startsWith('organizations/') && !page.slug.includes('/.raw/');
+}
+
+async function enrollEntity(tx, owner, slug, now) {
+  const page = await getPageRecord(tx, slug);
+  if (!isPerson(page) && !isOrganization(page)) throw problem('Choose an existing canonical person or organization page.', 400);
+  const existing = await get(tx, owner, 'entity', slug);
+  if (existing) return response(existing);
+  return save(tx, owner, 'entity', slug, { page_slug: slug, page_type: page.type, revision: 1 }, now);
+}
+
+function outreachDirectory(pages, entityRecords, prospects, messages, affiliations) {
+  const pageMap = new Map(pages.map(page => [page.slug, page]));
+  const members = new Map(entityRecords.map(record => [record.data.page_slug, response(record)]));
+  // Legacy memberships remain visible without making a read perform migration.
+  for (const row of [...prospects, ...messages]) if (!members.has(row.page_slug)) {
+    members.set(row.page_slug, { id: row.page_slug, page_slug: row.page_slug, page_type: 'people', revision: 0 });
+  }
+  const brief = slug => {
+    const page = pageMap.get(slug);
+    return isPerson(page) || isOrganization(page) ? { slug, title: page.title, summary: page.summary || '' } : null;
+  };
+  const active = affiliations.filter(row => row.status === 'active');
+  const personRows = [...members.values()].filter(row => row.page_type === 'people').map(row => {
+    const links = active.filter(link => link.person_slug === row.page_slug);
+    const matches = prospects.filter(prospect => prospect.page_slug === row.page_slug);
+    return { ...row, page: brief(row.page_slug), organization_slugs: links.map(link => link.organization_slug),
+      organizations: links.map(link => ({ ...(brief(link.organization_slug) || { slug: link.organization_slug, title: 'Organization unavailable', summary: '' }), role: link.role, source_url: link.source_url })),
+      audiences: [...new Map(matches.map(prospect => [prospect.audience_id, { id: prospect.audience_id, name: prospect.audience_name }])).values()],
+      prospect_count: matches.length, message_count: messages.filter(message => message.page_slug === row.page_slug).length,
+    };
+  });
+  const organizations = [...members.values()].filter(row => row.page_type === 'organizations').map(row => {
+    const links = active.filter(link => link.organization_slug === row.page_slug);
+    const people = links.map(link => ({ page_slug: link.person_slug, page: brief(link.person_slug), role: link.role, source_url: link.source_url }));
+    const personSlugs = new Set(people.map(person => person.page_slug));
+    return { ...row, page: brief(row.page_slug), people, people_count: people.length,
+      prospect_count: prospects.filter(prospect => personSlugs.has(prospect.page_slug)).length,
+      message_count: messages.filter(message => personSlugs.has(message.page_slug)).length };
+  });
+  const byName = (a, b) => (a.page?.title || a.page_slug).localeCompare(b.page?.title || b.page_slug);
+  return { people: personRows.sort(byName), organizations: organizations.sort(byName) };
 }
 
 function audienceFields(input) {
