@@ -358,3 +358,5 @@ export selection explicitly. Use ordinary canonical page creation tools to creat
 new deals or introductions, then read the overlay for their current snapshots.
 
 Audience cards show a Priority, Active or Paused status beside the title. Each card, the shared sidecar and the audience editor offer the shared status selector. Priority audiences are eligible for prospecting and message preparation, like Active audiences. Starring remains an independent list preference.
+
+Outreach navigation uses Audiences, Organizations, People and Messages, in that order. Review organization qualification on organization cards and audience-specific person qualification on people cards. Messages shows delivery and response status separately with response-review actions and filters.

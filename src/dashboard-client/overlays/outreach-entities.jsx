@@ -1,23 +1,38 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, Pencil, Users } from 'lucide-react';
-import { Editor, EditorFooter, Field, request, safeUrl, useSubmit } from './outreach-controls.jsx';
+import { Building2, Check, Pencil, Plus, RotateCcw, Users, X } from 'lucide-react';
+import { AnnotatedText } from './outreach-feedback.jsx';
+import { Select } from '../components/select.jsx';
+import { Editor, EditorFooter, HeaderFilters, Field, request, safeUrl, useSubmit } from './outreach-controls.jsx';
 
-export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onEditAffiliation }) {
+export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onEditAffiliation, busy, audienceFilter, onAudienceFilterChange, renderProspectReview, onReviewOrganization, onAddProspect }) {
   const isPeople = type === 'people';
   const rows = data?.[type] || [];
-  const filtered = rows;
+  const [reviewFilter, setReviewFilter] = useState('all');
+  const entries = row => (data.prospects || []).filter(prospect => prospect.page_slug === row.page_slug && (audienceFilter === 'all' || prospect.audience_id === audienceFilter) && (reviewFilter === 'all' || prospect.status === reviewFilter));
+  const filtered = rows.filter(row => isPeople
+    ? (audienceFilter === 'all' && reviewFilter === 'all') || entries(row).length
+    : (reviewFilter === 'all' || (row.status || 'pending') === reviewFilter) && (audienceFilter === 'all' || row.people?.some(person => (data.prospects || []).some(prospect => prospect.page_slug === person.page_slug && prospect.audience_id === audienceFilter))));
+  const statusLabel = status => ({ pending: 'Pending review', qualified: 'Qualified', rejected: 'Not a fit' }[status || 'pending']);
   return <>
+    <HeaderFilters container={filterContainer}><div className="outreach-filters">
+      <Select aria-label="Filter by audience" value={audienceFilter} onValueChange={onAudienceFilterChange} options={[{ value: 'all', label: 'All audiences' }, ...(data.audiences || []).map(audience => ({ value: audience.id, label: audience.name }))]} />
+      <Select aria-label="Filter by review status" value={reviewFilter} onValueChange={setReviewFilter} options={[{ value: 'all', label: 'All statuses' }, { value: 'pending', label: 'Pending review' }, { value: 'qualified', label: 'Qualified' }, { value: 'rejected', label: 'Not a fit' }]} />
+      {isPeople ? <button type="button" className="graph-button" onClick={onAddProspect}><Plus size={14} />Add to audience</button> : null}
+    </div></HeaderFilters>
     <div className="outreach-section-meta"><span>{filtered.length} {isPeople ? 'people' : filtered.length === 1 ? 'organization' : 'organizations'}</span></div>
     {filtered.length ? <div className="outreach-directory">{filtered.map(row => <article className="outreach-entity" key={row.page_slug}>
       <div className="outreach-card-heading"><h2><PageLink page={row.page} slug={row.page_slug} onOpenPage={onOpenPage} /></h2>{isPeople && row.page ? <button type="button" className="graph-button outreach-icon-button" aria-label={`Manage organizations for ${row.page.title}`} title="Manage organizations" onClick={() => onEditAffiliation(row)}><Pencil size={15} /></button> : null}</div>
-      {row.page?.summary ? <p className="outreach-description">{row.page.summary}</p> : null}
+      {isPeople && (data.prospects || []).some(prospect => prospect.page_slug === row.page_slug && prospect.person?.summary) ? (() => { const prospect = data.prospects.find(item => item.page_slug === row.page_slug && item.person?.summary); return <AnnotatedText type="prospect" record={prospect} field="summary" text={prospect.person.summary} label={`Profile: ${row.page?.title || row.page_slug}`} className="outreach-description" />; })() : row.page?.summary ? <p className="outreach-description">{row.page.summary}</p> : null}
       {isPeople ? <div className="outreach-entity-relations"><span className="meta">Organizations</span>{row.organization_slugs?.length ? row.organization_slugs.map(slug => {
         const org = row.organizations?.find(item => item?.slug === slug);
         const affiliation = data.affiliations?.find(item => item.person_slug === row.page_slug && item.organization_slug === slug && item.status !== 'ended');
         return <div className="outreach-entity-relation" key={slug}><PageLink page={org} slug={slug} onOpenPage={onOpenPage} />{affiliation?.role ? <span className="meta">{affiliation.role}</span> : null}</div>;
       }) : <span className="meta">No organization linked</span>}</div> : <div className="outreach-entity-relations"><span className="meta">{row.people_count || 0} {(row.people_count || 0) === 1 ? 'person' : 'people'}</span>{row.people?.map(person => <div className="outreach-entity-relation" key={person.page_slug}><PageLink page={person.page} slug={person.page_slug} onOpenPage={onOpenPage} />{person.role ? <span className="meta">{person.role}</span> : null}</div>)}</div>}
+      {isPeople ? entries(row).map(renderProspectReview) : <div className="outreach-card-heading"><span className={`outreach-status ${row.status || 'pending'}`}>{statusLabel(row.status)}</span><div className="outreach-review-actions">
+        {(row.status || 'pending') === 'pending' ? <><button type="button" className="graph-button outreach-icon-button" aria-label={`Qualify ${row.page?.title || row.page_slug}`} title="Qualify" disabled={busy || !row.page} onClick={() => onReviewOrganization(row, 'qualified')}><Check size={16} /></button><button type="button" className="graph-button outreach-icon-button" aria-label={`Disqualify ${row.page?.title || row.page_slug}`} title="Not a fit" disabled={busy} onClick={() => onReviewOrganization(row, 'rejected')}><X size={16} /></button></> : <button type="button" className="graph-button outreach-icon-button" aria-label={`Review ${row.page?.title || row.page_slug} again`} title="Review again" disabled={busy} onClick={() => onReviewOrganization(row, 'pending')}><RotateCcw size={16} /></button>}
+      </div></div>}
       <div className="outreach-entity-footer"><span>{row.prospect_count || 0} audience {(row.prospect_count || 0) === 1 ? 'entry' : 'entries'}</span><span>{row.message_count || 0} {(row.message_count || 0) === 1 ? 'message' : 'messages'}</span>{row.audiences?.length ? <span>{row.audiences.map(audience => audience.name).join(' · ')}</span> : null}</div>
-    </article>)}</div> : <div className="outreach-empty">{isPeople ? <Users size={24} /> : <Building2 size={24} />}<h2>{rows.length ? 'No matches' : `No ${type} yet`}</h2><p>{rows.length ? 'Try a different search.' : `Add ${isPeople ? 'a person' : 'an organization'} from your Brain to track them here.`}</p></div>}
+    </article>)}</div> : <div className="outreach-empty">{isPeople ? <Users size={24} /> : <Building2 size={24} />}<h2>{rows.length ? 'No matches' : `No ${type} yet`}</h2><p>{rows.length ? 'Try another audience or review status.' : `Add ${isPeople ? 'a person' : 'an organization'} from your Brain to track them here.`}</p></div>}
   </>;
 }
 
