@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 
 import { getPageRecord, getPagesBySlugs } from '../db.js';
 import { normalizeCanonicalPageSlug } from '../page-links.js';
@@ -13,12 +13,13 @@ export function outreachOwnerKey(actor = null) {
 
 export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   const owner = outreachOwnerKey(actor);
-  const [audienceRecords, prospectRecords] = await Promise.all([
+  const [audienceRecords, prospectRecords, templateRecords, messageRecords] = await Promise.all([
     listAll(db, owner, 'audience'), listAll(db, owner, 'prospect'),
+    listAll(db, owner, 'template'), listAll(db, owner, 'message'),
   ]);
   const audiences = audienceRecords.map(response).sort((a, b) => a.name.localeCompare(b.name));
   const audienceMap = new Map(audiences.map((row) => [row.id, row]));
-  const slugs = [...new Set(prospectRecords.map((record) => record.data.page_slug))];
+  const slugs = [...new Set([...prospectRecords, ...messageRecords].map((record) => record.data.page_slug))];
   const pages = [];
   for (let offset = 0; offset < slugs.length; offset += 500) {
     pages.push(...await getPagesBySlugs(db, slugs.slice(offset, offset + 500)));
@@ -33,11 +34,24 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
       person: person ? { slug: person.slug, title: person.title, summary: person.summary || '' } : null,
     };
   }).sort((a, b) => b.discovered_at.localeCompare(a.discovered_at) || a.id.localeCompare(b.id));
+  const templates = templateRecords.map(response).sort((a, b) => a.name.localeCompare(b.name));
+  const messages = messageRecords.map((record) => {
+    const row = response(record);
+    const person = pageMap.get(row.page_slug);
+    return {
+      ...row,
+      audience_name: audienceMap.get(row.audience_id)?.name || '',
+      person: person ? { slug: person.slug, title: person.title, summary: person.summary || '' } : null,
+    };
+  }).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
   return {
-    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 1 },
+    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 2 },
     brain: { brain_id: config.brainId, brain_name: config.brainName },
     audiences,
     prospects,
+    templates,
+    messages,
+    template_stats: templateStats(templates, messages),
     summary: {
       audiences: audiences.length,
       pending: prospects.filter((row) => row.status === 'pending').length,
@@ -147,7 +161,7 @@ function get(db, owner, type, id) { return getOverlayRecord(db, recordKey(owner,
 
 async function requireRecord(db, owner, type, id) {
   const record = await get(db, owner, type, id);
-  if (!record) throw problem(`${type === 'audience' ? 'Audience' : 'Prospect'} not found.`, 404);
+  if (!record) throw problem(`${type[0].toUpperCase()}${type.slice(1)} not found.`, 404);
   return record;
 }
 
@@ -223,3 +237,219 @@ function timestamp(value) {
 }
 
 function problem(message, statusCode) { return Object.assign(new Error(message), { statusCode }); }
+
+export async function createOutreachTemplate(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = input?.id == null ? randomUUID() : identifier(input.id);
+  const data = templateFields(input);
+  return mutate(db, owner, async (tx) => {
+    const existing = await get(tx, owner, 'template', id);
+    if (existing) return response(existing);
+    await requireRecord(tx, owner, 'audience', data.audience_id);
+    return save(tx, owner, 'template', id, { ...data, revision: 1 }, now);
+  });
+}
+
+export async function updateOutreachTemplate(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  return mutate(db, owner, async (tx) => {
+    const existing = await requireRecord(tx, owner, 'template', id);
+    checkRevision(existing, input?.expected_revision);
+    const data = templateFields({ ...existing.data, ...input });
+    if (data.audience_id !== existing.data.audience_id) throw problem('A template cannot move to another audience. Create a new template instead.', 400);
+    await requireRecord(tx, owner, 'audience', data.audience_id);
+    return save(tx, owner, 'template', id, { ...data, revision: existing.data.revision + 1 }, now);
+  });
+}
+
+export async function sampleOutreachMessage(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  const prospectId = identifier(input?.prospect_id);
+  const channel = messageChannel(input?.channel);
+  return mutate(db, owner, async (tx) => {
+    const existing = await get(tx, owner, 'message', id);
+    if (existing) {
+      if (existing.data.prospect_id !== prospectId || existing.data.channel !== channel) {
+        throw problem('This draft identifier belongs to a different prospect or channel.', 409);
+      }
+      return response(existing);
+    }
+    const prospect = await requireRecord(tx, owner, 'prospect', prospectId);
+    if (prospect.data.status !== 'qualified') throw problem('Qualify this prospect before preparing a message.', 409);
+    if (!isPerson(await getPageRecord(tx, prospect.data.page_slug))) throw problem('The person page is no longer available.', 409);
+    const audience = await requireRecord(tx, owner, 'audience', prospect.data.audience_id);
+    if (audience.data.status !== 'active') throw problem('Resume this audience before preparing a message.', 409);
+    const priorMessages = await listAll(tx, owner, 'message');
+    if (priorMessages.some((row) => row.data.page_slug === prospect.data.page_slug && row.data.channel === channel && row.data.status !== 'cancelled')) {
+      throw problem('This person already has an outreach message on this channel. Review the existing conversation.', 409);
+    }
+    const templates = (await listAll(tx, owner, 'template')).filter((row) => (
+      row.data.audience_id === prospect.data.audience_id && row.data.channel === channel && row.data.status === 'active'
+    ));
+    if (!templates.length) throw problem('Add an active template for this audience and channel first.', 409);
+    const template = templates[randomInt(templates.length)];
+    return save(tx, owner, 'message', id, {
+      template_id: template.scope_key,
+      template_revision: template.data.revision,
+      template_name: template.data.name,
+      template_body: template.data.body,
+      page_slug: prospect.data.page_slug,
+      audience_id: prospect.data.audience_id,
+      prospect_id: prospectId,
+      channel,
+      message: template.data.body,
+      status: 'draft',
+      revision: 1,
+      recipient_url: '',
+      thread_url: '',
+      sent_at: null,
+      send_evidence: '',
+      response_status: 'unchecked',
+      last_checked_at: null,
+      reviews: [],
+    }, now);
+  });
+}
+
+export async function recordOutreachSent(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  return mutate(db, owner, async (tx) => {
+    const existing = await requireRecord(tx, owner, 'message', id);
+    const sent = {
+      message: exactText(input?.message, 'Sent message'),
+      recipient_url: recipient(input?.recipient_url, existing.data.channel),
+      thread_url: input?.thread_url ? httpUrl(input.thread_url) : '',
+      sent_at: pastTimestamp(input?.sent_at, 'Sent date', now),
+      send_evidence: text(input?.send_evidence, 'Send evidence', { required: true }),
+    };
+    if (existing.data.status === 'sent') {
+      if (Object.entries(sent).every(([key, value]) => existing.data[key] === value)) return response(existing);
+      throw problem('This sent message is already recorded and cannot be replaced.', 409);
+    }
+    if (sent.sent_at < existing.created_at) throw problem('Sent date must be on or after the draft was prepared.', 400);
+    if (existing.data.status !== 'draft') throw problem('Only a draft can be recorded as sent.', 409);
+    checkRevision(existing, input?.expected_revision);
+    return save(tx, owner, 'message', id, {
+      ...existing.data, ...sent, status: 'sent', revision: existing.data.revision + 1,
+    }, now);
+  });
+}
+
+export async function reviewOutreachResponse(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  const outcome = choice(input?.outcome, ['replied', 'no_reply', 'unavailable'], 'Response outcome');
+  const checkedAt = pastTimestamp(input?.checked_at, 'Checked date', now);
+  const responseAt = input?.response_at ? pastTimestamp(input.response_at, 'Response date', now) : null;
+  const review = {
+    outcome,
+    checked_at: checkedAt,
+    response_at: responseAt,
+    response_text: input?.response_text == null ? '' : exactText(input.response_text, 'Response text', { required: false }),
+    evidence_url: httpUrl(input?.evidence_url),
+    notes: text(input?.notes, 'Review notes'),
+  };
+  if (outcome !== 'replied' && (responseAt || review.response_text)) throw problem('Response details require a replied outcome.', 400);
+  return mutate(db, owner, async (tx) => {
+    const existing = await requireRecord(tx, owner, 'message', id);
+    checkRevision(existing, input?.expected_revision);
+    if (existing.data.status !== 'sent') throw problem('Record the confirmed send before reviewing responses.', 409);
+    if (checkedAt < existing.data.sent_at || (existing.data.last_checked_at && checkedAt < existing.data.last_checked_at)) {
+      throw problem('Checked date must be on or after the send and latest review.', 400);
+    }
+    if (responseAt && (responseAt < existing.data.sent_at || responseAt > checkedAt)) {
+      throw problem('Response date must be between the send and this review.', 400);
+    }
+    const previousStatus = existing.data.response_status;
+    const responseStatus = previousStatus === 'replied' || outcome === 'unavailable' ? previousStatus : outcome;
+    return save(tx, owner, 'message', id, {
+      ...existing.data,
+      response_status: responseStatus,
+      last_checked_at: checkedAt,
+      reviews: [...existing.data.reviews, review],
+      revision: existing.data.revision + 1,
+    }, now);
+  });
+}
+
+function templateFields(input) {
+  return {
+    audience_id: identifier(input?.audience_id),
+    name: text(input?.name, 'Template name', { required: true, max: 160 }),
+    body: exactText(input?.body, 'Template body'),
+    channel: messageChannel(input?.channel ?? 'linkedin'),
+    status: choice(input?.status ?? 'active', ['active', 'paused'], 'Template status'),
+  };
+}
+
+function messageChannel(value) { return choice(value, ['linkedin', 'x', 'email'], 'Channel'); }
+
+function exactText(value, label, { required = true } = {}) {
+  if (typeof value !== 'string' || (required && !value.trim())) throw problem(`${label} is required.`, 400);
+  if (value.length > 16000) throw problem(`${label} must be at most 16000 characters.`, 400);
+  return value;
+}
+
+function recipient(value, channel) {
+  const raw = text(value, 'Recipient', { required: true, max: 2048 });
+  const address = raw.replace(/^mailto:/i, '');
+  if (channel === 'email') {
+    if (/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(address) && !/[?#/:]/.test(address)) return address;
+    throw problem('Email recipient must be a valid email address.', 400);
+  }
+  return httpUrl(raw);
+}
+
+function pastTimestamp(value, label, now) {
+  const raw = value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : value;
+  const match = typeof raw === 'string' && raw.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/);
+  if (!match) throw problem(`${label} must be a timestamp with an explicit timezone.`, 400);
+  const [, year, month, day, hour, minute, second, zone] = match;
+  const monthDays = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  const calendarValid = Number(month) >= 1 && Number(month) <= 12 && Number(day) >= 1 && Number(day) <= monthDays
+    && Number(hour) <= 23 && Number(minute) <= 59 && Number(second) <= 59
+    && (zone === 'Z' || (Number(zone.slice(1, 3)) <= 23 && Number(zone.slice(4)) <= 59));
+  const date = new Date(raw);
+  if (!calendarValid || Number.isNaN(date.getTime()) || date.getTime() > new Date(now).getTime()) {
+    throw problem(`${label} must be valid and not in the future.`, 400);
+  }
+  return date.toISOString();
+}
+
+function templateStats(templates, messages) {
+  const groups = new Map();
+  function group(templateId, revision, name, audienceId, channel) {
+    const key = `${templateId}:${revision}`;
+    if (!groups.has(key)) groups.set(key, {
+      template_id: templateId, template_revision: revision, template_name: name, audience_id: audienceId, channel,
+      sent: 0, replied: 0, no_reply: 0, unchecked: 0, reviewed: 0, reply_rate: null,
+    });
+    return groups.get(key);
+  }
+  for (const row of templates) group(row.id, row.revision, row.name, row.audience_id, row.channel);
+  for (const row of messages) {
+    const stats = group(row.template_id, row.template_revision, row.template_name, row.audience_id, row.channel);
+    if (row.status !== 'sent') continue;
+    stats.sent += 1;
+    stats[row.response_status] += 1;
+    if (row.response_status !== 'unchecked') stats.reviewed += 1;
+    stats.reply_rate = stats.reviewed ? stats.replied / stats.reviewed : null;
+  }
+  return [...groups.values()].sort((a, b) => a.template_name.localeCompare(b.template_name) || a.template_revision - b.template_revision);
+}
+
+export async function cancelOutreachMessage(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  return mutate(db, owner, async (tx) => {
+    const existing = await requireRecord(tx, owner, 'message', id);
+    checkRevision(existing, input?.expected_revision);
+    if (existing.data.status !== 'draft') throw problem('Only an unsent draft can be cancelled.', 409);
+    return save(tx, owner, 'message', id, {
+      ...existing.data, status: 'cancelled', revision: existing.data.revision + 1,
+    }, now);
+  });
+}
