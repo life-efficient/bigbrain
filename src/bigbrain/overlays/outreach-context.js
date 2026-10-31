@@ -37,7 +37,7 @@ export async function getOutreachContext(db, { page_slug, actor = null, limit = 
   const fingerprint = JSON.stringify({ ownerKey, slug, sources: [page, ...selected].map(item => [item.slug, item.updated_at, item.summary, item.compiled_truth, item.timeline]), messages, prospects, links: [...directions].sort() });
   return {
     page_slug: slug,
-    classification: selected.length || String(page.timeline || '').trim() || messages.length ? 'context_found' : 'unknown',
+    classification: selected.length || visibleText(page.timeline).trim() || messages.length ? 'context_found' : 'unknown',
     snapshot_id: createHash('sha256').update(fingerprint).digest('hex'),
     as_of: new Date(now).toISOString(),
     sources,
@@ -59,15 +59,21 @@ export async function getOutreachContext(db, { page_slug, actor = null, limit = 
 }
 
 function source(page, relationship) {
+  const summary = visibleText(page.summary);
+  const excerpt = visibleText(page.compiled_truth || page.summary);
+  const timeline = visibleText(page.timeline);
   return {
-    page_slug: page.slug, title: page.title, type: page.type, relationship,
-    summary: String(page.summary || '').slice(0, 1200),
-    excerpt: String(page.compiled_truth || page.summary || '').slice(0, 4000),
-    timeline_excerpt: String(page.timeline || '').slice(-6000),
+    page_slug: page.slug, title: visibleText(page.title), type: page.type, relationship,
+    summary: summary.slice(0, 1200),
+    excerpt: excerpt.slice(0, 4000),
+    timeline_excerpt: timeline.slice(-6000),
     updated_at: page.updated_at,
-    excerpt_truncated: String(page.compiled_truth || page.summary || '').length > 4000 || String(page.timeline || '').length > 6000,
+    excerpt_truncated: excerpt.length > 4000 || timeline.length > 6000,
   };
 }
+// Remove comments before clipping so a clipped comment cannot expose hidden provenance.
+function visibleText(value) { return String(value || '').replace(/<!--[\s\S]*?(?:-->|$)/g, ''); }
+
 function pick(data, keys) { return Object.fromEntries(keys.filter(key => data[key] !== undefined).map(key => [key, data[key]])); }
 async function allRecords(db, ownerKey, recordType) {
   const records = [];

@@ -72,3 +72,25 @@ test('Context isolates outreach owner history and detects evidence changes witho
     await assert.rejects(() => getOutreachContext(f.db, { page_slug: 'people/alice', limit: 0 }), { statusCode: 400 });
   } finally { f.db.raw.close(); await fs.rm(f.root, { recursive: true, force: true }); }
 });
+
+
+test('Context strips hidden provenance comments before clipping while retaining visible evidence', async () => {
+  const f = await fixture();
+  try {
+    const hidden = '<!-- {"prompt_reason":"PRIVATE_PROVENANCE_SENTINEL"} -->';
+    f.db.raw.prepare('UPDATE pages SET summary = ?, compiled_truth = ?, timeline = ? WHERE slug = ?').run(
+      `Visible summary. ${hidden}`,
+      `Visible briefing. ${hidden}${'Visible context. '.repeat(400)}`,
+      `Visible timeline event. ${hidden}\nFollow-up prose retained. <!-- PRIVATE_UNTERMINATED_SENTINEL`,
+      'people/alice',
+    );
+    const context = await getOutreachContext(f.db, { page_slug: 'people/alice' });
+    const sources = JSON.stringify(context.sources);
+    assert.doesNotMatch(sources, /PRIVATE_PROVENANCE_SENTINEL|PRIVATE_UNTERMINATED_SENTINEL|prompt_reason|<!--|-->/);
+    assert.match(context.sources[0].timeline_excerpt, /Visible timeline event/);
+    assert.match(context.sources[0].timeline_excerpt, /Follow-up prose retained/);
+    assert.match(context.sources[0].summary, /Visible summary/);
+    assert.match(context.sources[0].excerpt, /Visible briefing/);
+    assert.equal(context.sources[0].excerpt_truncated, true);
+  } finally { f.db.raw.close(); await fs.rm(f.root, { recursive: true, force: true }); }
+});
