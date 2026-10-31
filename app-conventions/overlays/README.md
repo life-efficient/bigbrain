@@ -73,6 +73,37 @@ record before retrying a conflicting edit. Use shared accessible dropdown and
 dialog primitives. Test persistence, member isolation, duplicate additions,
 concurrent reviews and rendered keyboard interactions with synthetic people.
 
+### Prospect discovery and canonical records
+
+Treat search results as research leads until identity, current role and audience
+fit are supported. Verify the person's own professional location separately from
+an employer's headquarters or office address. Record source URLs and observation
+dates, distinguish current from former roles, and retain material uncertainty.
+
+Before adding a verified prospect to the pending review queue, search the selected
+Brain for the person and employer using names, aliases and exact public profile
+URLs. Reuse canonical matches. Create a verified employer under `organizations/`
+and a person under `people/` when no matching page exists. Link the person's
+current role to the organisation with a relative Markdown link and link back from
+the organisation's key-people section. Store verified professional contact
+identities in the person's structured `contact_channels`. Do not invent a firm
+or merge unrelated confidential family offices under one generic organisation.
+
+Keep durable person and company facts in their canonical pages. Audience fit,
+review decisions, drafts and message activity belong in the overlay. A person
+receives a page before queue enrollment, not only after being contacted. A role
+change updates current affiliation without erasing earlier roles or outreach.
+
+The current enrollment guard requires an existing canonical person, and message
+preparation prevents another non-cancelled first contact for the same person
+slug and channel across audiences. These checks do not establish global identity
+or replace history reconciliation. Before fresh contact, check available legacy
+outreach ledgers and the current channel conversation by exact profile identity
+and name; unresolved history remains a review gap, not evidence of no contact.
+Company-link checks and external-history checks are review responsibilities until
+explicitly implemented. Discovery or qualification never authorizes automatic
+sending, and an ambiguous send must be reconciled before any retry.
+
 ### Templates and activity
 
 Each audience can have multiple named, channel-specific message templates.
