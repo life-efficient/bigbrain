@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import React, { useEffect, useRef, useState } from 'react';
-import { Building2, Check, Pencil, Plus, RotateCcw, Users, X } from 'lucide-react';
+import { Building2, Check, ExternalLink, Pencil, Plus, RotateCcw, Users, X } from 'lucide-react';
 import { AnnotatedText } from './outreach-feedback.jsx';
 import { IconButton } from '../components/icon-button.jsx';
 import { Select } from '../components/select.jsx';
@@ -21,7 +21,7 @@ export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onE
   const organizationReview = row => (<div className="outreach-card-heading"><span className={`outreach-status ${row.status || 'pending'}`}>{statusLabel(row.status)}</span><div className="outreach-review-actions">
         {(row.status || 'pending') === 'pending' ? <><IconButton size="sm" aria-label={`Qualify ${row.page?.title || row.page_slug}`} title="Qualify" disabled={busy || !row.page} onClick={() => onReviewOrganization(row, 'qualified')}><Check size={13} /></IconButton><IconButton size="sm" aria-label={`Disqualify ${row.page?.title || row.page_slug}`} title="Not a fit" disabled={busy} onClick={() => onReviewOrganization(row, 'rejected')}><X size={13} /></IconButton></> : <IconButton size="sm" aria-label={`Review ${row.page?.title || row.page_slug} again`} title="Review again" disabled={busy} onClick={() => onReviewOrganization(row, 'pending')}><RotateCcw size={13} /></IconButton>}
       </div></div>);
-  const details = row => (<div className="outreach-entity-detail">
+  const details = row => (<div className="outreach-entity-detail">{isPeople ? <ContactChannels channels={row.contact_channels} /> : null}
       <div className="outreach-card-heading"><h2><PageLink page={row.page} slug={row.page_slug} onOpenPage={onOpenPage} /></h2>{isPeople && row.page ? <IconButton size="sm" aria-label={`Manage organizations for ${row.page.title}`} title="Manage organizations" onClick={() => onEditAffiliation(row)}><Pencil size={13} /></IconButton> : null}</div>
       {isPeople && (data.prospects || []).some(prospect => prospect.page_slug === row.page_slug && prospect.person?.summary) ? (() => { const prospect = data.prospects.find(item => item.page_slug === row.page_slug && item.person?.summary); return <AnnotatedText type="prospect" record={prospect} field="summary" text={prospect.person.summary} label={`Profile: ${row.page?.title || row.page_slug}`} className="outreach-description" />; })() : row.page?.summary ? <p className="outreach-description">{row.page.summary}</p> : null}
       {isPeople ? <div className="outreach-entity-relations"><span className="meta">Organizations</span>{row.organization_slugs?.length ? row.organization_slugs.map(slug => {
@@ -43,11 +43,15 @@ export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onE
     <div className="outreach-section-meta"><span>{filtered.length} {isPeople ? 'people' : filtered.length === 1 ? 'organization' : 'organizations'}</span></div>
     {filtered.length ? <div className="outreach-directory">{filtered.map(row => <article className={`outreach-entity outreach-entity-compact${selectedSlug === row.page_slug ? ' selected' : ''}`} key={row.page_slug}>
       <div className="outreach-entity-compact-copy"><button type="button" className="outreach-entity-open outreach-person-link" aria-expanded={selectedSlug === row.page_slug} onClick={event => { opener.current = event.currentTarget; onOpenSidecar({ status: 'overlay', kind: 'outreach-entity', entityType: type, slug: row.page_slug, title: row.page?.title || row.page_slug }); }}>{row.page?.title || row.page_slug}</button>
-      {isPeople ? <p className="meta">{row.organization_slugs?.map(slug => { const org = row.organizations?.find(item => item?.slug === slug); const affiliation = data.affiliations?.find(item => item.person_slug === row.page_slug && item.organization_slug === slug && item.status !== 'ended'); return [affiliation?.role, org?.title || slug].filter(Boolean).join(' · '); }).join('; ') || 'No organization linked'}</p> : null}</div>
+      {isPeople ? <p className="meta">{row.organization_slugs?.map(slug => { const org = row.organizations?.find(item => item?.slug === slug); const affiliation = data.affiliations?.find(item => item.person_slug === row.page_slug && item.organization_slug === slug && item.status !== 'ended'); return [affiliation?.role, org?.title || slug].filter(Boolean).join(' · '); }).join('; ') || 'No organization linked'}</p> : null}{isPeople ? <ContactChannels channels={row.contact_channels} /> : null}</div>
       <div className="outreach-entity-compact-review">{isPeople ? entries(row).length ? entries(row).map(prospect => <div className="outreach-entity-review-row" key={prospect.id} title={prospect.audience_name}><span className={`outreach-status ${prospect.status}`}>{statusLabel(prospect.status)}</span>{renderProspectActions(prospect)}</div>) : <span className="outreach-status">Not in an audience</span> : organizationReview(row)}</div>
     </article>)}</div> : <div className="outreach-empty">{isPeople ? <Users size={24} /> : <Building2 size={24} />}<h2>{rows.length ? 'No matches' : `No ${type} yet`}</h2><p>{rows.length ? 'Try another audience or review status.' : `Add ${isPeople ? 'a person' : 'an organization'} from your Brain to track them here.`}</p></div>}
     {selectedSlug && sidecarContainer && rows.find(row => row.page_slug === selectedSlug) ? createPortal(details(rows.find(row => row.page_slug === selectedSlug)), sidecarContainer) : null}
   </>;
+}
+
+function ContactChannels({ channels = [] }) {
+  return channels.length ? <div className="outreach-contact-channels">{channels.map(contact => <a key={`${contact.channel}:${contact.value}`} href={contact.url} target={contact.channel === 'email' ? undefined : '_blank'} rel="noopener noreferrer" title={contact.value}>{contact.label}<ExternalLink size={11} /></a>)}</div> : <span className="meta outreach-contact-missing">Contact route needs research</span>;
 }
 
 function PageLink({ page, slug, onOpenPage }) {

@@ -216,7 +216,7 @@ function ProspectEditor({ audiences, initialAudience, onClose, onSaved, opener }
   }
   useEffect(() => { loadPeople(); }, []);
   const matches = people.filter(item => `${item.title} ${item.summary || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
-  return <Editor title="Add prospect" description="Choose a person and record the evidence that makes them a fit." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
+  return <Editor title="Add prospect" description="Choose a person, record why they fit, and save a personal LinkedIn, X or email contact route on their profile." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
     <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); if (person) submit('/prospects', { audience_id: audience, page_slug: person.slug, fit_reason: reason, source_url: source }); }}>
       <Field label="Audience"><Select aria-label="Prospect audience" disabled={saving} value={audience} onValueChange={setAudience} options={audiences.map(item => ({ value: item.id, label: `${item.name}${item.status === 'paused' ? ' (paused)' : ''}` }))} /></Field>
       <div className="outreach-field"><span>Person</span>{person ? <div className="outreach-selected-person"><strong>{person.title}</strong><button type="button" className="graph-button" disabled={saving} onClick={() => setPerson(null)}>Change</button></div> : <>

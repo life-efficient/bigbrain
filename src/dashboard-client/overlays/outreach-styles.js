@@ -26,6 +26,10 @@ export const outreachStyles = `
 .outreach-entity-compact:hover,.outreach-entity-compact.selected { background:var(--surface); }
 .outreach-entity-compact-copy { min-width:0; display:grid; gap:6px; }
 .outreach-entity-compact-copy p { margin:0; font-size:12px; }
+.outreach-contact-channels { display:flex; flex-wrap:wrap; align-items:center; gap:12px; position:relative; z-index:1; }
+.outreach-contact-channels a { display:inline-flex; align-items:center; gap:4px; color:var(--muted); font-size:12px; text-decoration:none; }
+.outreach-contact-channels a:hover { color:var(--ink); }
+.outreach-contact-missing { font-size:12px; }
 .outreach-entity-open { font-size:15px; font-weight:600; }
 .outreach-entity-open::after { content:""; position:absolute; inset:0; }
 .outreach-entity-open:hover { text-decoration:none; }
