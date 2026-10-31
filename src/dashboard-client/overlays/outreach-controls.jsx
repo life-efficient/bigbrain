@@ -53,7 +53,7 @@ export function Editor({ title, description, saving, savingRef, onClose, opener,
   return <Dialog.Root open onOpenChange={open => { if (!open && !savingRef.current) onClose(); }}>
     <Dialog.Portal container={document.querySelector('.page-shell') || document.body}>
       <Dialog.Overlay className="outreach-modal-backdrop" />
-      <Dialog.Content className="outreach-modal" onPointerDownOutside={event => event.preventDefault()} onEscapeKeyDown={event => { if (savingRef.current) event.preventDefault(); }} onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const target = opener.current?.isConnected ? opener.current : document.querySelector('.outreach-tabs [aria-selected="true"]'); target?.focus(); }); }}>
+      <Dialog.Content className="outreach-modal" onPointerDownOutside={event => event.preventDefault()} onEscapeKeyDown={event => { if (savingRef.current || document.querySelector('.outreach-modal [role="listbox"][data-state="open"]')) event.preventDefault(); }} onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const target = opener.current?.isConnected ? opener.current : document.querySelector('.outreach-tabs [aria-selected="true"]'); target?.focus(); }); }}>
         <div className="outreach-modal-head"><Dialog.Title>{title}</Dialog.Title><Dialog.Close className="graph-button outreach-icon-button" disabled={saving} aria-label="Close dialog"><X size={18} /></Dialog.Close></div>
         <Dialog.Description className="outreach-modal-description">{description}</Dialog.Description>
         {children}
