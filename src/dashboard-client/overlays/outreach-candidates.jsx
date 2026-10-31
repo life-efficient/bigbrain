@@ -12,8 +12,8 @@ const candidateStyles = `
 .outreach-candidate-detail { display:grid; gap:16px; }
 .outreach-candidate-detail h3,.outreach-context h3 { margin:0; font-size:13px; }
 .outreach-candidate-match { display:grid; gap:6px; padding:12px; border:1px solid var(--line); border-radius:8px; }
-.outreach-context { display:grid; gap:10px; border-top:1px solid var(--line); padding-top:14px; }
-.outreach-context-source { display:grid; gap:5px; }
+.outreach-context { min-width:0; display:grid; gap:10px; border-top:1px solid var(--line); padding-top:14px; }
+.outreach-context-source { min-width:0; overflow-wrap:anywhere; display:grid; gap:5px; }
 .outreach-context-source p { margin:0; font-size:12px; white-space:pre-wrap; }
 `;
 const statusLabel = value => ({ pending: 'Needs review', approved: 'Approved · awaiting page', rejected: 'Rejected', linked: 'Linked to Brain' }[value] || value);
@@ -105,7 +105,7 @@ function ContextContent({ context, onOpenPage }) {
   const history = context.outreach?.messages || context.messages || context.outreach_messages || context.previous_messages || [];
   return <>
     <p className="meta">{context.relationship_classification === 'context_found' || context.classification === 'context_found' ? 'Related Brain context found. Review evidence before deciding how to contact them.' : 'Relationship not established. A Brain page alone does not mean prior contact.'}</p>
-    {sources.map((source, index) => <article className="outreach-context-source" key={source.page_slug || source.slug || index}><button type="button" className="outreach-text-button" onClick={() => onOpenPage?.(source.page_slug || source.slug)}>{source.title || source.page_slug || source.slug || 'Source'}</button><p>{source.excerpt || source.text || source.summary}</p>{source.timeline_excerpt ? <p>{source.timeline_excerpt}</p> : null}</article>)}
+    {sources.map((source, index) => <article className="outreach-context-source" key={source.page_slug || source.slug || index}><button type="button" className="outreach-text-button" onClick={() => onOpenPage?.(source.page_slug || source.slug)}>{source.title || source.page_slug || source.slug || 'Source'}</button><p>{source.summary}</p><details className="outreach-review-history"><summary>Source evidence</summary><p>{source.excerpt || source.text || source.summary}</p>{source.timeline_excerpt ? <p>{source.timeline_excerpt}</p> : null}</details></article>)}
     {history.length ? <><h3>Previous outreach</h3>{history.map((message, index) => <div className="outreach-context-source" key={message.id || index}><span className="meta">{message.channel} · {message.status} · {message.sent_at || message.created_at}</span><p>{message.message || message.excerpt}</p></div>)}</> : <p className="meta">No prior outreach recorded here. Other channels may still need checking.</p>}
     {context.warnings?.map((warning, index) => <p className="meta" key={index}>{warning}</p>)}
     {context.as_of ? <span className="meta">Checked {new Date(context.as_of).toLocaleString()}</span> : null}

@@ -32,6 +32,10 @@ Send explicitly authorized BigBrain Outreach messages and log verified delivery.
    - Record message ID/current revision, exact actual body, recipient_url, thread_url where available, sent_at and send_evidence. Read the resulting sent record and preserve the original approval snapshot if actual text differs. Reconcile material relationship facts through owning Brain workflows without duplicating events. If logging fails after verified delivery, report sent-but-unlogged and repair only the log.
    - Anti-patterns: resending after a log error, successful POST assumed as delivery evidence.
 
+## Brain Context Review
+
+Read `/context` for the confirmed canonical person before drafting or sending, and inspect linked source excerpts and owner-scoped prior messages. Check new source updates against the saved draft/approval snapshot; a hash change is a reason to reconcile, not permission to overwrite history. Known contacts need a contextual follow-up or hold, not an initial cold introduction. `context_found` never proves a personal relationship. Recheck the live thread: indexed context does not cover external inboxes. Never insert internal context snapshots or private introductions into the message body.
+
 ## Runtime and Storage
 
 - Verify the selected authenticated Brain and Outreach owner before any read/write. Personal Brain is canonical for this user's people, organizations and relationships; never substitute another Brain.

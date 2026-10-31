@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import { Building2, Check, ExternalLink, Pencil, Plus, RotateCcw, Users, X } from 'lucide-react';
+import { BrainContext } from './outreach-candidates.jsx';
 import { AnnotatedText } from './outreach-feedback.jsx';
 import { IconButton } from '../components/icon-button.jsx';
 import { Select } from '../components/select.jsx';
@@ -21,7 +22,7 @@ export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onE
   const organizationReview = row => (<div className="outreach-card-heading"><span className={`outreach-status ${row.status || 'pending'}`}>{statusLabel(row.status)}</span><div className="outreach-review-actions">
         {(row.status || 'pending') === 'pending' ? <><IconButton size="sm" aria-label={`Qualify ${row.page?.title || row.page_slug}`} title="Qualify" disabled={busy || !row.page} onClick={() => onReviewOrganization(row, 'qualified')}><Check size={13} /></IconButton><IconButton size="sm" aria-label={`Disqualify ${row.page?.title || row.page_slug}`} title="Not a fit" disabled={busy} onClick={() => onReviewOrganization(row, 'rejected')}><X size={13} /></IconButton></> : <IconButton size="sm" aria-label={`Review ${row.page?.title || row.page_slug} again`} title="Review again" disabled={busy} onClick={() => onReviewOrganization(row, 'pending')}><RotateCcw size={13} /></IconButton>}
       </div></div>);
-  const details = row => (<div className="outreach-entity-detail">{isPeople ? <ContactChannels channels={row.contact_channels} /> : null}
+  const details = row => (<div className="outreach-entity-detail"><BrainContext page_slug={row.page_slug} onOpenPage={onOpenPage} />{isPeople ? <ContactChannels channels={row.contact_channels} /> : null}
       <div className="outreach-card-heading"><h2><PageLink page={row.page} slug={row.page_slug} onOpenPage={onOpenPage} /></h2>{isPeople && row.page ? <IconButton size="sm" aria-label={`Manage organizations for ${row.page.title}`} title="Manage organizations" onClick={() => onEditAffiliation(row)}><Pencil size={13} /></IconButton> : null}</div>
       {isPeople && (data.prospects || []).some(prospect => prospect.page_slug === row.page_slug && prospect.person?.summary) ? (() => { const prospect = data.prospects.find(item => item.page_slug === row.page_slug && item.person?.summary); return <AnnotatedText type="prospect" record={prospect} field="summary" text={prospect.person.summary} label={`Profile: ${row.page?.title || row.page_slug}`} className="outreach-description" />; })() : row.page?.summary ? <p className="outreach-description">{row.page.summary}</p> : null}
       {isPeople ? <div className="outreach-entity-relations"><span className="meta">Organizations</span>{row.organization_slugs?.length ? row.organization_slugs.map(slug => {

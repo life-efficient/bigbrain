@@ -66,6 +66,7 @@ import { buildFocusedSubgraphGraph } from './graph/focused-subgraph-data.js';
 import { deriveGraphMotion, graphPayloadsEqual } from './graph/live-graph.js';
 import { nextGraphDomainFilter, nextGraphStyleOption } from './graph/style-shortcuts.js';
 import { graphNodeDomains, graphNodeMatchesFilters } from './graph/scope.js';
+import { overlayById } from './overlays/registry.js';
 import { OverlaysController } from './overlays/shell.jsx';
 import {
   buildDemoExplorer,
@@ -932,7 +933,7 @@ function DashboardApp() {
               ))}
               {menu}
             </div>
-            {view !== 'outreach' ? <DashboardSearch nodes={searchableNodes} onSelectPage={focusGraphNode} /> : null}
+            {!overlayById(view)?.hideGlobalSearch ? <DashboardSearch nodes={searchableNodes} onSelectPage={focusGraphNode} /> : null}
             <div className="topline-actions">
               {demoMode ? <span className="demo-mode-badge">Demo mode</span> : null}
               <div className="settings-menu" ref={settingsMenuRef}>

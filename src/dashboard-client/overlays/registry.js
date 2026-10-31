@@ -1,6 +1,7 @@
 export const OVERLAYS = [
   {
     id: 'outreach',
+    hideGlobalSearch: true,
     label: 'Outreach',
     description: 'Define audiences and review prospective connections.',
     shortcut: 'O',

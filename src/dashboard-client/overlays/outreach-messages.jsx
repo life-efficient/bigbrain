@@ -5,6 +5,7 @@ import { IconButton } from '../components/icon-button.jsx';
 import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, HeaderFilters, Field, useSubmit, request, safeUrl } from './outreach-controls.jsx';
 
+import { BrainContext } from './outreach-candidates.jsx';
 import { AnnotatedText, ApplicableFeedback } from './outreach-feedback.jsx';
 
 const CHANNELS = [{ value: 'linkedin', label: 'LinkedIn' }, { value: 'x', label: 'X' }, { value: 'email', label: 'Email' }];
@@ -74,7 +75,7 @@ export function PrepareMessageEditor({ prospect, templates, messages, onClose, o
   const existing = messages.filter(message => message.page_slug === prospect.page_slug && message.channel === channel && ['draft', 'sent'].includes(message.status));
   return <Editor title="Prepare message" description={prospect.person?.title || prospect.page_slug} saving={saving} savingRef={savingRef} onClose={onClose} opener={opener}>
     <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); setAttempted(true); submit('/messages/sample', { id: sampleId.current, prospect_id: prospect.id, channel }); }}>
-      <ApplicableFeedback defaultOpen items={prospect.applicable_feedback || []} />
+      <BrainContext page_slug={prospect.page_slug} /><ApplicableFeedback defaultOpen items={prospect.applicable_feedback || []} />
       <Field label="Channel"><Select aria-label="Message channel" value={channel} onValueChange={setChannel} options={CHANNELS} disabled={saving || attempted} /></Field>
       <p className="meta">{matching.length ? `${matching.length} active ${matching.length === 1 ? 'template' : 'templates'} available. One will be sampled for this draft.` : 'Add an active template for this channel before preparing a message.'}</p>
       {existing.length ? <div className="outreach-conflict"><p>{existing.some(message => message.status === 'sent') ? 'A message has already been recorded for this person on this channel.' : 'A draft already exists for this person on this channel.'}</p><button type="button" className="graph-button" onClick={onActivity}>View messages</button></div> : null}
@@ -106,7 +107,7 @@ export function OutreachMessages({ filterContainer, messages, audiences, onOpenP
   )).sort((a, b) => String(b.created_at || b.sent_at || '').localeCompare(String(a.created_at || a.sent_at || ''))), [messages, audience, filter]);
   function details(message) {
     const lastReview = message.reviews?.at(-1);
-    return <div className="outreach-message-detail">        <div className="outreach-card-heading"><div className="outreach-message-person"><button type="button" className="outreach-person-link" disabled={!message.person} onClick={() => onOpenPage?.(message.page_slug)}>{message.person?.title || message.page_slug}</button><span className="meta">{message.audience_name}</span></div><div className="outreach-review-actions"><span className="outreach-status">{message.status === 'sent' ? 'Sent' : message.status === 'cancelled' ? 'Cancelled' : 'Draft'}</span>{message.status === 'sent' ? <span className={`outreach-status ${message.response_status === 'replied' ? 'qualified' : ''}`}>{message.response_status === 'replied' ? 'Responded' : message.response_status === 'no_reply' ? 'No response' : 'Response unchecked'}</span> : null}</div></div>
+    return <div className="outreach-message-detail"><BrainContext page_slug={message.page_slug} onOpenPage={onOpenPage} />        <div className="outreach-card-heading"><div className="outreach-message-person"><button type="button" className="outreach-person-link" disabled={!message.person} onClick={() => onOpenPage?.(message.page_slug)}>{message.person?.title || message.page_slug}</button><span className="meta">{message.audience_name}</span></div><div className="outreach-review-actions"><span className="outreach-status">{message.status === 'sent' ? 'Sent' : message.status === 'cancelled' ? 'Cancelled' : 'Draft'}</span>{message.status === 'sent' ? <span className={`outreach-status ${message.response_status === 'replied' ? 'qualified' : ''}`}>{message.response_status === 'replied' ? 'Responded' : message.response_status === 'no_reply' ? 'No response' : 'Response unchecked'}</span> : null}</div></div>
         <div className="outreach-prospect-meta"><span>{channelLabel(message.channel)}</span><span>{message.template_name} · v{message.template_revision}</span><span>{message.status === 'sent' ? `Sent ${formatTimestamp(message.sent_at)}` : `Prepared ${formatTimestamp(message.created_at)}`}</span></div>
         <AnnotatedText type="message" record={message} field="message" text={message.message || message.template_body} label={`Message: ${message.person?.title || message.page_slug}`} className="outreach-exact-message" />
         <ApplicableFeedback items={message.applicable_feedback || message.feedback_context || []} />

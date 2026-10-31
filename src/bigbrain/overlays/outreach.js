@@ -1,3 +1,5 @@
+import { buildCandidatePayload, OUTREACH_CANDIDATE_SCHEMA } from './outreach-candidates.js';
+import { getOutreachContext } from './outreach-context.js';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 
 import { getPageRecord, getPagesBySlugs } from '../db.js';
@@ -65,7 +67,9 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   }).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
   const directory = outreachDirectory(pages, entityRecords, prospects, messages, affiliations, contacts);
   return {
-    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 4 },
+    candidates: await buildCandidatePayload(db, { actor }),
+    candidate_schema: OUTREACH_CANDIDATE_SCHEMA,
+    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 5 },
     ...directory,
     entity_schema: OUTREACH_ENTITY_SCHEMA,
     affiliations,
@@ -504,6 +508,7 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
       channel,
       message: template.data.body,
       feedback_context: feedback,
+      brain_context: await getOutreachContext(tx, { page_slug: prospect.data.page_slug, actor, now }),
       status: 'draft',
       approval_status: 'pending',
       approved_at: null,
@@ -532,6 +537,7 @@ export async function approveOutreachMessage(db, input, { actor = null, now = ne
       approval_status: 'approved',
       approved_at: timestamp(now),
       approved_message: existing.data.message,
+      approved_brain_context: await getOutreachContext(tx, { page_slug: existing.data.page_slug, actor, now, exclude_message_id: existing.scope_key }),
       revision: existing.data.revision + 1,
     }, now);
   });
@@ -748,3 +754,5 @@ export async function updateOutreachAnnotationStatus(db, input, { actor = null, 
     }, now);
   });
 }
+
+export { mutate as outreachMutation };

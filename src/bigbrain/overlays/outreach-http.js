@@ -1,3 +1,5 @@
+import { createOutreachCandidate, resolveOutreachCandidate } from './outreach-candidates.js';
+import { getOutreachContext } from './outreach-context.js';
 import { getPagesBySlugs, listPages } from '../db.js';
 import {
   buildOutreachPayload,
@@ -18,6 +20,17 @@ import {
 } from './outreach.js';
 
 const mutations = {
+  '/candidates': createOutreachCandidate,
+  '/candidates/resolve': async (db, input, options) => {
+    const candidate = await resolveOutreachCandidate(db, input, options);
+    if (candidate.status !== 'linked') return candidate;
+    await enrollOutreachEntity(db, { page_slug: candidate.page_slug }, options);
+    const current = await buildOutreachPayload({}, db, options);
+    if (candidate.kind === 'people' && current.audiences.find(audience => audience.id === candidate.audience_id)?.status !== 'paused') {
+      await addOutreachProspect(db, { audience_id: candidate.audience_id, page_slug: candidate.page_slug, fit_reason: candidate.fit_reason, source_url: candidate.source_url }, options);
+    }
+    return candidate;
+  },
   '/entities/enroll': enrollOutreachEntity,
   '/entities/review': reviewOutreachEntity,
   '/entities/migrate': migrateOutreachEntities,
@@ -39,6 +52,10 @@ const mutations = {
 
 export async function handleOutreachRequest(config, db, req, url, { actor = null, readJsonRequest } = {}) {
   const route = url.pathname.slice('/api/overlays/outreach'.length);
+  if (route === '/context') {
+    if (req.method !== 'GET') throw httpError(405, 'Context reads require GET.');
+    return getOutreachContext(db, { page_slug: url.searchParams.get('page_slug'), actor });
+  }
   if (route === '' || route === '/people' || route === '/entities/candidates') {
     if (req.method !== 'GET') throw httpError(405, 'Outreach reads require GET.');
     if (route === '/people' || route === '/entities/candidates') {

@@ -31,6 +31,10 @@ Prepare unsent message drafts for qualified BigBrain Outreach prospects using au
    - Read back message ID, channel, exact text, sampled template/revision and approval state. Leave external sending to $bigbrain-outreach-send with explicit send scope.
    - Anti-patterns: automatic send after approval, unsupported scheduler claims.
 
+## Brain Context Review
+
+Read `/context` for the confirmed canonical person before drafting or sending, and inspect linked source excerpts and owner-scoped prior messages. Check new source updates against the saved draft/approval snapshot; a hash change is a reason to reconcile, not permission to overwrite history. Known contacts need a contextual follow-up or hold, not an initial cold introduction. `context_found` never proves a personal relationship. Recheck the live thread: indexed context does not cover external inboxes. Never insert internal context snapshots or private introductions into the message body.
+
 ## Runtime and Storage
 
 - Verify the selected authenticated Brain and Outreach owner before any read/write. Personal Brain is canonical for this user's people, organizations and relationships; never substitute another Brain.

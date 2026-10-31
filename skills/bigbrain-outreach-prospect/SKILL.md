@@ -27,9 +27,11 @@ Research and populate a BigBrain Outreach audience with organizations and people
    - Use current primary sources and live personal profiles. Verify individual professional location separately from company headquarters, current investment/operating responsibility and firm type. Seek a personal LinkedIn, X or published email route. Save sourced contact routes to existing people with people/contact_channels/upsert and read back; never guess email patterns. Check legacy outreach history where available. Rotate exhausted searches without weakening audience criteria.
    - Anti-patterns: company inbox as a personal route, stale role treated as current, search snippets as confirmed identity.
 
-4. Enroll or hold for approval:
-   - Enroll confirmed existing pages with the owning overlay, link people to their sourced organizations and add audience-specific fit evidence. Leave reviews pending unless qualification was explicitly authorized. For genuinely new people/organizations, present sourced candidate evidence for approval first. The current overlay requires canonical pages and has no pre-page candidate staging endpoint: report this gap, keep the candidate handoff in chat, and do not invent a shadow database. After approval, use $bigbrain-page to create only durable new entities, link them, enroll and read back.
-   - Anti-patterns: premature canonical pages, silent approval, duplicate enrollment, local research notes as a canonical system.
+4. Stage, resolve and file:
+   - Stage unapproved research with `/candidates`, including audience, evidence, identity, location and personal contact routes. Read live name/alias/channel match suggestions. Inspect `/context` for each plausible canonical match and follow original sources. A same-name match is a suggestion, not identity proof; exact personal-channel collisions must be resolved, not dismissed to create duplicates.
+   - Record an explicit evidence note with link, reject or approve_new. Explain why suggested name matches are different entities before approving new pages. Approval is not page creation, qualification or send permission. Existing confirmed pages can be linked and enrolled immediately within authorized research scope, retaining pending qualification.
+   - Only after new-entity approval, use $bigbrain-page to create a durable sourced person/organization, save contact channels with the owning Brain tool, read back, then link that page to the candidate. Link people to approved canonical organizations with sourced affiliations. Re-read candidate history, canonical page and enrollment separately; if a link saved but enrollment failed, repair enrollment without creating another entity.
+   - Anti-patterns: premature canonical pages, auto-merging name matches, dismissing exact contact collisions, inferring familiarity from page existence, qualification from identity linking, claiming a failed response rolled back a saved link.
 
 ## Runtime and Storage
 

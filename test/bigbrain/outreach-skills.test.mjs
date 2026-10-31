@@ -16,7 +16,8 @@ for (const phase of ['prospect', 'draft', 'send', 'track']) {
     for (const heading of ['Contract Checklist', 'Workflow', 'Anti-Patterns', 'Output']) assert.ok(skill.includes(`## ${heading}`));
     assert.ok(metadata.includes(`$${name}`));
     assert.ok(skill.includes('references/runtime.md'));
-    assert.match(runtime, /no pre-page candidate staging/);
+    assert.match(runtime, /Candidate staging and explicit match resolution are supported/);
+    assert.match(runtime, /approved_brain_context/);
     assert.match(runtime, /no personalized text input/);
     assert.match(skill, /read.back|Read back|Re-read/);
     for (const edge of ['Positive trigger', 'Negative trigger', 'Ambiguous', 'same name', 'logging', 'inaccessible', 'unapproved', 'stale text', 'introducer']) assert.ok(cases.toLowerCase().includes(edge.toLowerCase()), edge);
