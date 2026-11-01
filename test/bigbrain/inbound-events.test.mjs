@@ -769,6 +769,49 @@ test('client delivery route preserves host RSS origin and explicit Brain scope',
   }
 });
 
+test('runtime resolves configured Granola credentials before accepting webhook deliveries', async () => {
+  const paths = await fixture();
+  const secret = `whsec_${Buffer.from('runtime-signing-secret').toString('base64')}`;
+  const registry = new EventRegistryStore({ filePath: paths.registryPath, runtimeId: 'client-1' });
+  await registry.save({ brains: [{ id: 'brain_personal', name: 'Personal' }], listeners: [normalizeListener({
+    id: 'granola', provider: 'granola', type: 'webhook', credential_ref: 'env:GRANOLA_TEST_SECRET',
+    brain_ids: ['brain_personal'], event_types: ['note.generated'],
+  })] });
+  const runtime = new InboundEventRuntime({
+    registryPath: paths.registryPath, inboxPath: paths.inboxPath, webhook: { port: 0 },
+    credentialResolver: (listener) => {
+      assert.equal(listener.credential_ref, 'env:GRANOLA_TEST_SECRET');
+      return secret;
+    },
+  });
+  // Keep this transport test isolated from agent execution and external Brain writes.
+  runtime.executionQueue.schedule = async () => {};
+  try {
+    await runtime.start();
+    const address = runtime.webhookServer.server.address();
+    const url = `http://127.0.0.1:${address.port}/events/granola`;
+    const body = JSON.stringify({ event_type: 'note.generated', note_id: 'runtime-test-note' });
+    const headers = { 'content-type': 'application/json' };
+    const unsigned = await fetch(url, { method: 'POST', headers, body });
+    assert.equal(unsigned.status, 401);
+    assert.equal((await runtime.inboxStore.list()).length, 0);
+    const webhookId = 'runtime-test-message';
+    const webhookTimestamp = String(Math.floor(Date.now() / 1000));
+    const signedHeaders = { ...headers, 'webhook-id': webhookId, 'webhook-timestamp': webhookTimestamp,
+      'webhook-signature': granolaWebhookSignature(body, { webhookId, webhookTimestamp }, secret) };
+    const tampered = await fetch(url, { method: 'POST', headers: signedHeaders, body: `${body} ` });
+    assert.equal(tampered.status, 401);
+    assert.equal((await runtime.inboxStore.list()).length, 0);
+    const signed = await fetch(url, { method: 'POST', headers: signedHeaders, body });
+    assert.equal(signed.status, 202);
+    assert.equal((await signed.json()).status, 'accepted');
+    assert.equal((await runtime.inboxStore.list()).length, 1);
+  } finally {
+    await runtime.close();
+    await fs.rm(paths.root, { recursive: true, force: true });
+  }
+});
+
 test('runtime lock prevents a desktop and service poller from running concurrently', async () => {
   const paths = await fixture();
   const first = new InboundEventRuntime({ rssLedgerPrepare: async () => {}, rssLedgerReader: async () => null, registryPath: paths.registryPath, inboxPath: paths.inboxPath, webhook: { enabled: false } });

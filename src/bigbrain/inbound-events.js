@@ -1153,7 +1153,7 @@ export class InboundEventRuntime {
       await this.inboxStore.get();
       await this.inboxStore.recoverOrphanedRunning();
       if (this.webhookConfig.enabled !== false) {
-        this.webhookServer = new InboundWebhookServer({ registryStore: this.registryStore, inboxStore: this.inboxStore, ...this.webhookConfig, onAccepted: (deliveryId) => this.executionQueue.schedule(deliveryId), healthProvider: () => ({ execution_queue: this.executionQueue.status() }), now: this.now, logger: this.logger });
+        this.webhookServer = new InboundWebhookServer({ registryStore: this.registryStore, inboxStore: this.inboxStore, secretResolver: this.credentialResolver, ...this.webhookConfig, onAccepted: (deliveryId) => this.executionQueue.schedule(deliveryId), healthProvider: () => ({ execution_queue: this.executionQueue.status() }), now: this.now, logger: this.logger });
         try {
           await this.webhookServer.start();
           this.webhookError = null;
