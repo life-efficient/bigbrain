@@ -8,7 +8,7 @@ import { openDatabase, listPages } from '../../src/bigbrain/db.js';
 import { syncBrain } from '../../src/bigbrain/sync.js';
 import { createOutreachAudience } from '../../src/bigbrain/overlays/outreach.js';
 import { handleOutreachRequest } from '../../src/bigbrain/overlays/outreach-http.js';
-import { createOutreachCandidate, resolveOutreachCandidate, buildCandidatePayload } from '../../src/bigbrain/overlays/outreach-candidates.js';
+import { createOutreachCandidate, resolveOutreachCandidate, updateOutreachCandidateDraft, buildCandidatePayload } from '../../src/bigbrain/overlays/outreach-candidates.js';
 
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'outreach-candidates-'));
@@ -129,5 +129,24 @@ test('Candidate HTTP flow links existing pages into owner-local outreach and exp
     await assert.rejects(() => call('/candidates/resolve'), { statusCode: 405 });
     await assert.rejects(() => call('/context?page_slug=people/alice', 'POST'), { statusCode: 405 });
     await assert.rejects(() => call('/candidates/resolve', 'POST', { id: discovery.id, expected_revision: 2, decision: 'reject', resolution_note: 'Reject' }, other), { statusCode: 404 });
+  } finally { await f.cleanup(); }
+});
+
+test('Personalized staged draft persists before page creation without approving identity or delivery', async () => {
+  const f = await fixture();
+  try {
+    const before = await listPages(f.db);
+    const staged = await createOutreachCandidate(f.db, discovery);
+    const input = { id: staged.id, expected_revision: staged.revision, channel: 'linkedin', message: ' Hello New Person,\nWould you be open to a conversation? ' };
+    const draft = await updateOutreachCandidateDraft(f.db, input);
+    assert.equal(draft.draft_message, input.message);
+    assert.equal(draft.status, 'pending');
+    assert.equal(draft.page_slug, '');
+    assert.deepEqual(await listPages(f.db), before);
+    assert.equal((await updateOutreachCandidateDraft(f.db, { ...input, expected_revision: draft.revision })).revision, draft.revision);
+    await assert.rejects(() => updateOutreachCandidateDraft(f.db, input), { statusCode: 409 });
+    await assert.rejects(() => updateOutreachCandidateDraft(f.db, { ...input, expected_revision: draft.revision }, { actor: { email: 'other@example.com' } }), { statusCode: 404 });
+    const rejected = await resolveOutreachCandidate(f.db, { id: draft.id, expected_revision: draft.revision, decision: 'reject', resolution_note: 'Outside audience.' });
+    await assert.rejects(() => updateOutreachCandidateDraft(f.db, { ...input, expected_revision: rejected.revision }), { statusCode: 409 });
   } finally { await f.cleanup(); }
 });

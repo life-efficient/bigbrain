@@ -305,3 +305,17 @@ That means:
 - [openai.js](./openai.js): embeddings, optional query expansion, and reranking
 - [db.js](./db.js): FTS5 lookup and page metadata access for ranking
 - [sync.js](./sync.js): keeps the search index and embeddings aligned with markdown
+
+### Outreach MCP workflow
+
+The `overlays/outreach/*` tool family uses owner-scoped overlay records and canonical Brain context, with equivalent `overlays_outreach_*` aliases. Reads require `brain:read`; mutations require create/write scope and page-edit role permission. Tools do not transmit external messages.
+
+- `get`, `audiences/list` and `audiences/update` establish the audience. `target_organization_slugs` switches to direct people discovery at supplied companies; otherwise stage organization discoveries first.
+- `candidates/create`, `candidates/resolve`, `organizations/list`, `organizations/ready` and `organizations/record_discovery` support approved-company research. Completion markers preserve the researched scope and evidence notes without introducing a background job system.
+- `people/list` and `people/ready` hydrate person identity, title/company context, personal contact routes and pending/qualified audience fits. Draft preparation can happen while person review is pending. `context` returns attributed Brain history, not permission to disclose it.
+- `candidates/update_draft` holds exact personalized proposed text before a canonical person page exists. After approved filing/linking, `messages/sample` and `messages/update_draft` save a template-attributed canonical draft. Updating text invalidates exact-text approval.
+- `messages/ready` selects only unsent exact-approved drafts for qualified people in non-paused audiences with a found contact route. The send skill still verifies live conversation and user authorization. `messages/record_sent` records a verified send; it never performs transmission.
+- `messages/due` returns sent, unreplied messages at a fixed returned `as_of`, ordered by due timestamp. Follow `next_cursor` without changing the cutoff. Do not mutate a paginated selection while relying on offsets; freeze the bounded batch first or re-fetch the first actionable page after processing it.
+- `messages/review_response` appends response evidence and updates `next_check_at`. The first check is 24 hours after send. Confirmed no-reply checks double 24h to 48h, 96h and a 168h cap. Unavailable checks retry after one hour without counting as no-reply. Confirmed replies stop the no-reply schedule. Person response summaries are derived from message records; qualification is not overwritten by reply state.
+
+Every mutation must use the latest revision and verify exact read-back. Legacy sent records missing scheduling fields remain eligible via the due reader. No automation is installed or started by tool registration.

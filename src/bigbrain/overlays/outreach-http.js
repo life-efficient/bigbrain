@@ -1,4 +1,4 @@
-import { createOutreachCandidate, resolveOutreachCandidate } from './outreach-candidates.js';
+import { createOutreachCandidate, resolveOutreachCandidate, updateOutreachCandidateDraft } from './outreach-candidates.js';
 import { getOutreachContext } from './outreach-context.js';
 import { getPagesBySlugs, listPages } from '../db.js';
 import {
@@ -22,6 +22,7 @@ import {
 
 const mutations = {
   '/candidates': createOutreachCandidate,
+  '/candidates/update-draft': updateOutreachCandidateDraft,
   '/candidates/resolve': async (db, input, options) => {
     const candidate = await resolveOutreachCandidate(db, input, options);
     if (candidate.status !== 'linked') return candidate;

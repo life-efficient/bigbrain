@@ -7,7 +7,7 @@ import { outreachOwnerKey, outreachContactChannels, outreachMutation } from './o
 export const OUTREACH_CANDIDATE_SCHEMA = Object.freeze({
   version: 1, storage: 'overlay_records', record_type: 'candidate', owner_scope: 'brain_and_member',
   statuses: ['pending', 'approved', 'rejected', 'linked'],
-  fields: ['kind', 'name', 'audience_id', 'role', 'organization_name', 'location', 'source_url', 'fit_reason', 'contact_channels', 'status', 'page_slug', 'resolution_note', 'match_dismissal_note', 'history', 'revision'],
+  fields: ['kind', 'name', 'audience_id', 'role', 'organization_name', 'location', 'source_url', 'fit_reason', 'contact_channels', 'draft_message', 'draft_channel', 'status', 'page_slug', 'resolution_note', 'match_dismissal_note', 'history', 'revision'],
   canonical_page_creation: 'owning_brain_after_approval',
 });
 const overlayId = 'outreach';
@@ -128,5 +128,20 @@ export async function resolveOutreachCandidate(db, input, { actor = null, now = 
     if (existing.data.status === status && existing.data.page_slug === pageSlug && existing.data.resolution_note === note && existing.data.match_dismissal_note === dismissal) return response(existing);
     const event = { decision: input.decision, status, page_slug: pageSlug, resolution_note: note, match_dismissal_note: dismissal, at: new Date(now).toISOString(), match_pages: matches.map(match => match.page_slug) };
     return response(await upsertOverlayRecord(tx, { ...key(owner, id), now, data: { ...existing.data, status, page_slug: pageSlug, resolution_note: note, match_dismissal_note: dismissal, revision: existing.data.revision + 1, history: [...existing.data.history, event] } }));
+  });
+}
+
+// A staged person can carry proposed copy before approval creates a canonical page.
+export async function updateOutreachCandidateDraft(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor), id = identifier(input?.id);
+  if (typeof input.message !== 'string' || !input.message.trim() || input.message.length > 16000) throw fail('Provide exact draft text up to 16000 characters.');
+  if (!['linkedin', 'x', 'email'].includes(input.channel)) throw fail('Choose a supported message channel.');
+  return outreachMutation(db, owner, async tx => {
+    const existing = await getOverlayRecord(tx, key(owner, id));
+    if (!existing) throw fail('Candidate not found.', 404);
+    if (!Number.isSafeInteger(input.expected_revision) || existing.data.revision !== input.expected_revision) throw fail('Candidate changed. Refresh before editing.', 409);
+    if (existing.data.kind !== 'people' || !['pending', 'approved'].includes(existing.data.status)) throw fail('Only an unlinked person candidate can hold proposed message text.', 409);
+    if (existing.data.draft_message === input.message && existing.data.draft_channel === input.channel) return response(existing);
+    return response(await upsertOverlayRecord(tx, { ...key(owner, id), now, data: { ...existing.data, draft_message: input.message, draft_channel: input.channel, draft_updated_at: new Date(now).toISOString(), revision: existing.data.revision + 1 } }));
   });
 }

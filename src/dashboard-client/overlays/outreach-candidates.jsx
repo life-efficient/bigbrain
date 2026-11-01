@@ -50,7 +50,7 @@ export function StagedCandidates({ type, data, onUpdated, onOpenPage, onOpenSide
     {candidate && sidecarContainer ? createPortal(<div className="outreach-candidate-detail">
       <span className="outreach-status">{statusLabel(candidate.status)}</span>
       <p className="outreach-description">{[candidate.role, candidate.organization_name, candidate.location].filter(Boolean).join(' · ')}</p>
-      <p className="outreach-fit">{candidate.fit_reason}</p>
+      <p className="outreach-fit">{candidate.fit_reason}</p>{candidate.draft_message ? <section><h3>Proposed message · {candidate.draft_channel}</h3><p className="outreach-exact-message">{candidate.draft_message}</p><p className="meta">Proposed text for review. Identity approval does not approve or send this message.</p></section> : null}
       {candidate.source_url ? <a className="outreach-text-button" href={candidate.source_url} target="_blank" rel="noopener noreferrer">Research source</a> : null}
       {candidate.contact_channels?.length ? <div className="outreach-contact-channels">{candidate.contact_channels.map(contact => <a key={contact.url || contact.value} href={contact.url || contact.value} target="_blank" rel="noopener noreferrer">{contact.label || contact.channel}</a>)}</div> : <p className="meta">Personal contact route needs research.</p>}
       <h3>Possible Brain matches</h3>
