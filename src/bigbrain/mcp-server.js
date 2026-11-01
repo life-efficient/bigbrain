@@ -78,6 +78,7 @@ import {
 import { canonicalPagePath, canonicalPageUrl, isLoopbackHost, localPageUrl } from './page-links.js';
 import { queryPagesByFrontmatter } from './frontmatter-query.js';
 import { buildDealsPayload } from './overlays/deals.js';
+import { outreachMcpPolicies, outreachMcpToolDefinitions, executeOutreachMcpTool, isOutreachMcpTool } from './overlays/outreach-mcp.js';
 import { dealsMcpMutationNames, dealsMcpPolicies, dealsMcpToolDefinitions, executeDealsMcpTool, isDealsMcpTool } from './overlays/deals-mcp.js';
 import {
   buildKeepInTouchDuePayload,
@@ -463,6 +464,11 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
     args.provenance = mutation.provenance;
   }
   if (significance) args.significance = significance;
+  if (isOutreachMcpTool(name)) {
+    const db = await openDatabase(config);
+    try { return await executeOutreachMcpTool(name, config, db, args, { actor }, toolJson); }
+    finally { await db.close?.(); }
+  }
   if (isDealsMcpTool(name)) {
     const db = await openDatabase(config);
     try { return await executeDealsMcpTool(name, config, db, args, { actor, provenance: args.provenance, commitMessage: args.commit_message, gitBackupEnabled }, toolJson); }
@@ -1740,6 +1746,7 @@ function toolDefinitions(config = null) {
   const domainField = domainMembershipFieldSchema(domainRegistry);
   return [
     ...dealsMcpToolDefinitions(mutationProperties()),
+    ...outreachMcpToolDefinitions(),
     {
       name: 'me',
       description: 'Return the authenticated MCP actor and the matching active BigBrain member, if one exists.',
@@ -2735,6 +2742,7 @@ function EVENT_STATE_SCHEMA_VALUES() {
 }
 
 const TOOL_POLICIES = {
+  ...outreachMcpPolicies,
   ...dealsMcpPolicies,
   'overlays/deals': { layer: 'read', scopes: ['brain:read'] },
   overlays_deals: { layer: 'read', scopes: ['brain:read'] },
