@@ -1699,35 +1699,44 @@ function notReady(reason) {
   };
 }
 
-async function backupGitChanges(config, message) {
-  const repoRoot = await gitRepoRoot(config.brainDir);
-  const status = await git(repoRoot, ['status', '--porcelain']);
-  if (!status.stdout.trim()) return { committed: false, pushed: false };
+// Timer and write-triggered backups share one Git index and FETCH_HEAD per repo.
+const gitBackupQueues = new Map();
 
-  const relativeBrainDir = path.relative(repoRoot, config.brainDir) || '.';
-  const runtimePathPrefix = relativeBrainDir === '.' ? '' : `${relativeBrainDir}/`;
-  await git(repoRoot, ['pull', '--rebase', '--autostash']);
-  await git(repoRoot, [
-    'add',
-    '--',
-    relativeBrainDir,
-    `:(exclude)${runtimePathPrefix}.bigbrain-state`,
-    `:(exclude)${runtimePathPrefix}.bigbrain-state/**`,
-  ]);
-  const staged = await git(repoRoot, ['diff', '--cached', '--quiet']).catch((error) => error);
-  if (staged && staged.code === 0) return { committed: false, pushed: false };
-  if (staged && staged.code !== 1) throw staged;
-  const stagedNames = await git(repoRoot, ['diff', '--cached', '--name-only']);
-  if (!stagedNames.stdout.trim()) return { committed: false, pushed: false };
+export async function backupGitChanges(config, message, { runGit = git } = {}) {
+  const repoRoot = (await runGit(config.brainDir, ['rev-parse', '--show-toplevel'])).stdout.trim();
+  const previous = gitBackupQueues.get(repoRoot) || Promise.resolve();
+  const pending = previous.then(async () => {
+    const status = await runGit(repoRoot, ['status', '--porcelain']);
+    if (!status.stdout.trim()) return { committed: false, pushed: false };
 
-  await git(repoRoot, ['commit', '-m', message]);
-  await git(repoRoot, ['push']);
-  return { committed: true, pushed: true };
-}
+    const relativeBrainDir = path.relative(repoRoot, config.brainDir) || '.';
+    const runtimePathPrefix = relativeBrainDir === '.' ? '' : `${relativeBrainDir}/`;
+    await runGit(repoRoot, ['pull', '--rebase', '--autostash']);
+    await runGit(repoRoot, [
+      'add',
+      '--',
+      relativeBrainDir,
+      `:(exclude)${runtimePathPrefix}.bigbrain-state`,
+      `:(exclude)${runtimePathPrefix}.bigbrain-state/**`,
+    ]);
+    const staged = await runGit(repoRoot, ['diff', '--cached', '--quiet']).catch((error) => error);
+    if (staged && staged.code === 0) return { committed: false, pushed: false };
+    if (staged && staged.code !== 1) throw staged;
+    const stagedNames = await runGit(repoRoot, ['diff', '--cached', '--name-only']);
+    if (!stagedNames.stdout.trim()) return { committed: false, pushed: false };
 
-async function gitRepoRoot(cwd) {
-  const result = await git(cwd, ['rev-parse', '--show-toplevel']);
-  return result.stdout.trim();
+    await runGit(repoRoot, ['commit', '-m', message]);
+    await runGit(repoRoot, ['push']);
+    return { committed: true, pushed: true };
+  });
+  // A failed backup must reject its caller without poisoning later attempts.
+  const settled = pending.then(() => undefined, () => undefined);
+  gitBackupQueues.set(repoRoot, settled);
+  try {
+    return await pending;
+  } finally {
+    if (gitBackupQueues.get(repoRoot) === settled) gitBackupQueues.delete(repoRoot);
+  }
 }
 
 async function git(cwd, args) {
