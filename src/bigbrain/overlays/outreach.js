@@ -33,7 +33,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
     const id = record.data.audience_id;
     prospectCounts.set(id, (prospectCounts.get(id) || 0) + 1);
   }
-  const audiences = audienceRecords.map(record => ({ ...response(record), starred: record.data.starred === true }))
+  const audiences = audienceRecords.map(record => ({ ...response(record), starred: record.data.starred === true, target_organization_slugs: record.data.target_organization_slugs || [], discovery_mode: record.data.target_organization_slugs?.length ? 'direct_people' : 'organizations' }))
     .sort((a, b) => Number(b.starred) - Number(a.starred)
       || (prospectCounts.get(b.id) || 0) - (prospectCounts.get(a.id) || 0)
       || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -97,6 +97,7 @@ export async function createOutreachAudience(db, input, { actor = null, now = ne
     const existing = await get(tx, owner, 'audience', id);
     // An explicit identifier makes initialization retry-safe without replacing edits.
     if (existing) return response(existing);
+    await validateAudienceOrganizations(tx, data.target_organization_slugs);
     return save(tx, owner, 'audience', id, { ...data, revision: 1 }, now);
   });
 }
@@ -108,6 +109,7 @@ export async function updateOutreachAudience(db, input, { actor = null, now = ne
     const existing = await requireRecord(tx, owner, 'audience', id);
     checkRevision(existing, input?.expected_revision);
     const data = audienceFields({ ...existing.data, ...input });
+    await validateAudienceOrganizations(tx, data.target_organization_slugs);
     return save(tx, owner, 'audience', id, { ...data, revision: existing.data.revision + 1 }, now);
   });
 }
@@ -321,7 +323,14 @@ function outreachDirectory(pages, entityRecords, prospects, messages, affiliatio
   const personRows = [...members.values()].filter(row => row.page_type === 'people').map(row => {
     const links = active.filter(link => link.person_slug === row.page_slug);
     const matches = prospects.filter(prospect => prospect.page_slug === row.page_slug);
-    return { ...row, page: brief(row.page_slug), contact_channels: contacts.get(row.page_slug) || [], organization_slugs: links.map(link => link.organization_slug),
+    const history = messages.filter(message => message.page_slug === row.page_slug && message.status === 'sent');
+    const checked = history.filter(message => message.last_checked_at).sort((a, b) => b.last_checked_at.localeCompare(a.last_checked_at));
+    const due = history.filter(message => message.response_status !== 'replied' && message.next_check_at).map(message => message.next_check_at).sort();
+    return {
+      response_status: history.some(message => message.response_status === 'replied') ? 'replied' : checked[0]?.response_status || 'unchecked',
+      last_response_check_at: checked[0]?.last_checked_at || null,
+      next_check_at: due[0] || null,
+      response_notes: checked[0]?.reviews?.at(-1)?.notes || '', ...row, page: brief(row.page_slug), contact_channels: contacts.get(row.page_slug) || [], organization_slugs: links.map(link => link.organization_slug),
       organizations: links.map(link => ({ ...(brief(link.organization_slug) || { slug: link.organization_slug, title: 'Organization unavailable', summary: '' }), role: link.role, source_url: link.source_url })),
       audiences: [...new Map(matches.map(prospect => [prospect.audience_id, { id: prospect.audience_id, name: prospect.audience_name }])).values()],
       prospect_count: matches.length, message_count: messages.filter(message => message.page_slug === row.page_slug).length,
@@ -341,7 +350,10 @@ function outreachDirectory(pages, entityRecords, prospects, messages, affiliatio
 
 function audienceFields(input) {
   if (input?.starred !== undefined && typeof input.starred !== 'boolean') throw problem('Starred must be a boolean.', 400);
+  if (input?.target_organization_slugs !== undefined && (!Array.isArray(input.target_organization_slugs) || input.target_organization_slugs.length > 100)) throw problem('Provide up to 100 target organization page slugs.', 400);
+  const targets = [...new Set((input?.target_organization_slugs || []).map(value => entitySlug(value)))];
   return {
+    target_organization_slugs: targets,
     starred: input?.starred ?? false,
     name: text(input?.name, 'Audience name', { required: true, max: 160 }),
     description: text(input?.description, 'Description', { required: true }),
@@ -351,6 +363,10 @@ function audienceFields(input) {
     channel: choice(input?.channel ?? 'linkedin', ['linkedin'], 'Channel'),
     status: choice(input?.status ?? 'active', ['priority', 'active', 'paused'], 'Audience status'),
   };
+}
+
+async function validateAudienceOrganizations(db, slugs) {
+  for (const slug of slugs) if (!isOrganization(await getPageRecord(db, slug))) throw problem('Target organizations must be existing canonical organization pages.', 400);
 }
 
 function isPerson(page) {
@@ -481,7 +497,7 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
       return response(existing);
     }
     const prospect = await requireRecord(tx, owner, 'prospect', prospectId);
-    if (prospect.data.status !== 'qualified') throw problem('Qualify this prospect before preparing a message.', 409);
+    if (prospect.data.status === 'rejected') throw problem('A rejected prospect cannot receive a new draft.', 409);
     if (!isPerson(await getPageRecord(tx, prospect.data.page_slug))) throw problem('The person page is no longer available.', 409);
     const audience = await requireRecord(tx, owner, 'audience', prospect.data.audience_id);
     if (audience.data.status === 'paused') throw problem('Resume this audience before preparing a message.', 409);
@@ -520,6 +536,24 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
       response_status: 'unchecked',
       last_checked_at: null,
       reviews: [],
+    }, now);
+  });
+}
+
+export async function updateOutreachDraft(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  const message = exactText(input?.message, 'Draft message');
+  return mutate(db, owner, async tx => {
+    const existing = await requireRecord(tx, owner, 'message', id);
+    checkRevision(existing, input?.expected_revision);
+    if (existing.data.status !== 'draft') throw problem('Only a draft can be edited.', 409);
+    if (message === existing.data.message) return response(existing);
+    return save(tx, owner, 'message', id, {
+      ...existing.data, message,
+      brain_context: await getOutreachContext(tx, { page_slug: existing.data.page_slug, actor, now, exclude_message_id: existing.scope_key }),
+      approval_status: 'pending', approved_at: null, approved_message: null, approved_brain_context: null,
+      revision: existing.data.revision + 1,
     }, now);
   });
 }
@@ -563,7 +597,9 @@ export async function recordOutreachSent(db, input, { actor = null, now = new Da
     if (existing.data.status !== 'draft') throw problem('Only a draft can be recorded as sent.', 409);
     checkRevision(existing, input?.expected_revision);
     return save(tx, owner, 'message', id, {
-      ...existing.data, ...sent, status: 'sent', revision: existing.data.revision + 1,
+      ...existing.data, ...sent, status: 'sent', response_check_count: 0,
+      next_check_at: new Date(Date.parse(sent.sent_at) + 24 * 60 * 60 * 1000).toISOString(),
+      revision: existing.data.revision + 1,
     }, now);
   });
 }
@@ -587,6 +623,8 @@ export async function reviewOutreachResponse(db, input, { actor = null, now = ne
     const existing = await requireRecord(tx, owner, 'message', id);
     checkRevision(existing, input?.expected_revision);
     if (existing.data.status !== 'sent') throw problem('Record the confirmed send before reviewing responses.', 409);
+    const lastReview = existing.data.reviews?.at(-1);
+    if (lastReview && Object.entries(review).every(([key, value]) => lastReview[key] === value)) return response(existing);
     if (checkedAt < existing.data.sent_at || (existing.data.last_checked_at && checkedAt < existing.data.last_checked_at)) {
       throw problem('Checked date must be on or after the send and latest review.', 400);
     }
@@ -595,10 +633,16 @@ export async function reviewOutreachResponse(db, input, { actor = null, now = ne
     }
     const previousStatus = existing.data.response_status;
     const responseStatus = previousStatus === 'replied' || outcome === 'unavailable' ? previousStatus : outcome;
+    const priorCount = Number.isSafeInteger(existing.data.response_check_count) ? existing.data.response_check_count : (existing.data.reviews || []).filter(item => item.outcome === 'no_reply').length;
+    const responseCheckCount = priorCount + (outcome === 'no_reply' && previousStatus !== 'replied' ? 1 : 0);
+    const delayHours = outcome === 'unavailable' ? 1 : Math.min(24 * (2 ** Math.min(responseCheckCount, 10)), 7 * 24);
+    const nextCheckAt = responseStatus === 'replied' ? null : new Date(Date.parse(checkedAt) + delayHours * 60 * 60 * 1000).toISOString();
     return save(tx, owner, 'message', id, {
       ...existing.data,
       response_status: responseStatus,
       last_checked_at: checkedAt,
+      response_check_count: responseCheckCount,
+      next_check_at: nextCheckAt,
       reviews: [...existing.data.reviews, review],
       revision: existing.data.revision + 1,
     }, now);

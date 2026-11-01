@@ -8,7 +8,7 @@ import { openDatabase } from '../../src/bigbrain/db.js';
 import { syncBrain } from '../../src/bigbrain/sync.js';
 import {
   buildOutreachPayload, createOutreachAudience, updateOutreachAudience, addOutreachProspect, reviewOutreachProspect,
-  createOutreachTemplate, updateOutreachTemplate, sampleOutreachMessage, approveOutreachMessage, recordOutreachSent, reviewOutreachResponse, cancelOutreachMessage,
+  createOutreachTemplate, updateOutreachTemplate, sampleOutreachMessage, updateOutreachDraft, approveOutreachMessage, recordOutreachSent, reviewOutreachResponse, cancelOutreachMessage,
 } from '../../src/bigbrain/overlays/outreach.js';
 
 import { handleOutreachRequest } from '../../src/bigbrain/overlays/outreach-http.js';
@@ -30,6 +30,8 @@ async function setup(t) {
   for (const name of ['alice', 'bob', 'cara', 'dan']) {
     await fs.writeFile(path.join(brainHome, 'people', `${name}.md`), `---\ntitle: ${name}\ntype: people\n---\n# ${name}\n`);
   }
+  await fs.mkdir(path.join(brainHome, 'organizations'), { recursive: true });
+  await fs.writeFile(path.join(brainHome, 'organizations', 'acme.md'), '---\ntitle: Acme\n---\n# Acme\n');
   const config = await loadConfig({ configPath });
   await syncBrain({ config, apiKey: null });
   const db = await openDatabase(config);
@@ -190,7 +192,11 @@ test('Message mutations validate evidence, dates, qualified prospects and owner 
   const checked = await review(db, confirmed, 'no_reply');
   await assert.rejects(() => review(db, checked, 'no_reply', { checked_at: '2026-10-31T10:30:00Z' }), { statusCode: 400 });
   await reviewOutreachProspect(db, { id: prospects.bob.id, expected_revision: prospects.bob.revision, status: 'pending' }, options);
-  await assert.rejects(() => draft(db, prospects, 'bob'), { statusCode: 409 });
+  const pendingDraft = await draft(db, prospects, 'bob');
+  assert.equal(pendingDraft.status, 'draft', 'people and personalized drafts can be reviewed together before qualification');
+  const rejected = await reviewOutreachProspect(db, { id: prospects.dan.id, expected_revision: prospects.dan.revision, status: 'rejected' }, options);
+  await assert.rejects(() => draft(db, prospects, 'dan'), { statusCode: 409 });
+  await reviewOutreachProspect(db, { id: rejected.id, expected_revision: rejected.revision, status: 'qualified' }, options);
   await assert.rejects(() => draft(db, prospects, 'cara', 'email-draft', 'email'), { statusCode: 409 });
   await createOutreachTemplate(db, { ...template, id: 'email', channel: 'email' }, options);
   const email = await draft(db, prospects, 'cara', 'email-draft', 'email');
@@ -246,4 +252,98 @@ test('Draft approval HTTP requires POST and returns the updated message payload'
   assert.equal(approved.approval_status, 'approved');
   assert.equal(approved.status, 'draft');
   assert.equal(approved.sent_at, null);
+});
+
+
+test('Personalized draft edits preserve attribution and invalidate exact-text approval', async t => {
+  const { db, prospects } = await setup(t);
+  const sampled = await draft(db, prospects);
+  const approved = await approveOutreachMessage(db, { id: sampled.id, expected_revision: sampled.revision }, options);
+  const text = '  Hello Alice,\nYour documented investing role is relevant.\n  ';
+  const edited = await updateOutreachDraft(db, { id: approved.id, expected_revision: approved.revision, message: text }, options);
+  assert.equal(edited.message, text);
+  assert.equal(edited.template_body, sampled.template_body);
+  assert.equal(edited.template_id, sampled.template_id);
+  assert.equal(edited.template_revision, sampled.template_revision);
+  assert.equal(edited.approval_status, 'pending');
+  assert.equal(edited.approved_message, null);
+  assert.equal(edited.approved_at, null);
+  assert.equal(edited.approved_brain_context, null);
+  assert.equal(edited.brain_context.page_slug, 'people/alice');
+  assert.equal(edited.status, 'draft');
+  assert.deepEqual(await updateOutreachDraft(db, { id: edited.id, expected_revision: edited.revision, message: text }, options), edited);
+  await assert.rejects(() => updateOutreachDraft(db, { id: edited.id, expected_revision: approved.revision, message: 'stale' }, options), { statusCode: 409 });
+  await assert.rejects(() => updateOutreachDraft(db, { id: edited.id, expected_revision: edited.revision, message: 'foreign' }, { ...options, actor: { email: 'foreign@example.com' } }), { statusCode: 404 });
+  const logged = await recordOutreachSent(db, { id: edited.id, expected_revision: edited.revision, ...sentInput }, options);
+  await assert.rejects(() => updateOutreachDraft(db, { id: logged.id, expected_revision: logged.revision, message: 'replace sent' }, options), { statusCode: 409 });
+});
+
+test('Reply checking backs off confirmed no-replies, retries unavailable checks and stops after reply', async t => {
+  const { db, config, prospects } = await setup(t);
+  let row = await sent(db, prospects);
+  assert.equal(row.next_check_at, '2026-11-01T10:00:00.000Z');
+  assert.equal(row.response_check_count, 0);
+  const check = async (outcome, at, extra = {}) => reviewOutreachResponse(db, { id: row.id, expected_revision: row.revision, outcome, checked_at: at, evidence_url: sentInput.thread_url, notes: `Checked ${outcome}`, ...extra }, { now: at });
+  row = await check('no_reply', row.next_check_at);
+  assert.equal(row.response_check_count, 1);
+  assert.equal(row.next_check_at, '2026-11-03T10:00:00.000Z');
+  const same = await reviewOutreachResponse(db, { id: row.id, expected_revision: row.revision, ...row.reviews.at(-1) }, { now: row.last_checked_at });
+  assert.deepEqual(same, row, 'replaying the same evidence does not advance backoff');
+  row = await check('unavailable', row.next_check_at);
+  assert.equal(row.response_check_count, 1);
+  assert.equal(row.response_status, 'no_reply');
+  assert.equal(row.next_check_at, '2026-11-03T11:00:00.000Z');
+  row = await check('no_reply', row.next_check_at);
+  assert.equal(row.response_check_count, 2);
+  assert.equal(row.next_check_at, '2026-11-07T11:00:00.000Z');
+  for (let index = 0; index < 4; index++) {
+    const checkedAt = row.next_check_at;
+    row = await check('no_reply', checkedAt);
+    assert.equal(Date.parse(row.next_check_at) - Date.parse(checkedAt), 7 * 24 * 60 * 60 * 1000);
+  }
+  const replyAt = row.next_check_at;
+  row = await check('replied', replyAt, { response_at: replyAt, response_text: 'Yes, thank you.', notes: 'Interested in a conversation.' });
+  assert.equal(row.response_status, 'replied');
+  assert.equal(row.next_check_at, null);
+  let person = (await buildOutreachPayload(config, db)).people.find(person => person.page_slug === 'people/alice');
+  assert.equal(person.response_status, 'replied');
+  assert.equal(person.response_notes, 'Interested in a conversation.');
+  assert.equal(person.next_check_at, null);
+  assert.equal((await buildOutreachPayload(config, db)).prospects.find(prospect => prospect.id === prospects.alice.id).status, 'qualified');
+  row = await check('unavailable', replyAt);
+  assert.equal(row.response_status, 'replied');
+  assert.equal(row.next_check_at, null);
+});
+
+test('Audience targets select direct people discovery and validate canonical organization identity', async t => {
+  const { db, config } = await setup(t);
+  await assert.rejects(() => updateOutreachAudience(db, { id: audience.id, expected_revision: 1, target_organization_slugs: ['people/alice'] }, options), { statusCode: 400 });
+  await assert.rejects(() => updateOutreachAudience(db, { id: audience.id, expected_revision: 1, target_organization_slugs: ['organizations/missing'] }, options), { statusCode: 400 });
+  const initial = (await buildOutreachPayload(config, db)).audiences[0];
+  assert.deepEqual(initial.target_organization_slugs, []);
+  assert.equal(initial.discovery_mode, 'organizations');
+  const targeted = await updateOutreachAudience(db, { id: audience.id, expected_revision: 1, target_organization_slugs: ['organizations/acme', 'organizations/acme'] }, options);
+  assert.deepEqual(targeted.target_organization_slugs, ['organizations/acme']);
+  assert.equal((await buildOutreachPayload(config, db)).audiences[0].discovery_mode, 'direct_people');
+  const updated = await updateOutreachAudience(db, { id: audience.id, expected_revision: targeted.revision, status: 'priority' }, options);
+  assert.deepEqual(updated.target_organization_slugs, ['organizations/acme']);
+  await assert.rejects(() => updateOutreachAudience(db, { id: audience.id, expected_revision: updated.revision, target_organization_slugs: 'Acme' }, options), { statusCode: 400 });
+});
+
+test('Legacy response records derive retry count from stored evidence and draft HTTP accepts exact text', async t => {
+  const { db, config, prospects } = await setup(t);
+  const sampled = await draft(db, prospects);
+  const personalized = 'Hello Alice, this is a personal draft.';
+  const payload = await handleOutreachRequest(config, db, { method: 'POST' }, new URL('http://localhost/api/overlays/outreach/messages/update'), {
+    readJsonRequest: async () => ({ id: sampled.id, expected_revision: sampled.revision, message: personalized }),
+  });
+  let row = payload.messages.find(message => message.id === sampled.id);
+  assert.equal(row.message, personalized);
+  await assert.rejects(() => handleOutreachRequest(config, db, { method: 'GET' }, new URL('http://localhost/api/overlays/outreach/messages/update')), { statusCode: 405 });
+  row = await recordOutreachSent(db, { id: row.id, expected_revision: row.revision, ...sentInput }, options);
+  row = await reviewOutreachResponse(db, { id: row.id, expected_revision: row.revision, outcome: 'no_reply', checked_at: '2026-11-01T10:00:00Z', evidence_url: sentInput.thread_url }, { now: '2026-11-01T10:00:00Z' });
+  db.raw.prepare("UPDATE overlay_records SET data_json=json_remove(data_json, '$.response_check_count', '$.next_check_at') WHERE record_type='message' AND scope_key=?").run(row.id);
+  row = await reviewOutreachResponse(db, { id: row.id, expected_revision: row.revision, outcome: 'no_reply', checked_at: '2026-11-03T10:00:00Z', evidence_url: sentInput.thread_url }, { now: '2026-11-03T10:00:00Z' });
+  assert.equal(row.response_check_count, 2);
+  assert.equal(row.next_check_at, '2026-11-07T10:00:00.000Z');
 });
