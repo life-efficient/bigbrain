@@ -1,0 +1,4 @@
+interface:
+  display_name: "BigBrain Outreach: Run"
+  short_description: "Run an incremental end-to-end outreach pass"
+  default_prompt: "Use $bigbrain-outreach-run for one bounded incremental pass in the selected Personal Brain Outreach audiences. Use MCP work selectors, preserve approvals, verify delivery before logging, respect next_check_at, and leave a compact checkpoint with actionable errors and decisions."

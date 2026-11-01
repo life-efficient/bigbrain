@@ -34,6 +34,8 @@
 | Review updated people pages and maintain the private Keep in Touch registry | `skills/bigbrain-keep-in-touch/SKILL.md` |
 
 | Research and populate a BigBrain Outreach audience with organizations and people, matching existing Brain records, relationship history and personal contact routes | `skills/bigbrain-outreach-prospect/SKILL.md` |
-| Prepare unsent message drafts for qualified BigBrain Outreach prospects using audience templates, Brain relationship context and saved feedback | `skills/bigbrain-outreach-draft/SKILL.md` |
+| Prepare or update staged/canonical personalized Outreach drafts for review, preserving context and exact-text approval | `skills/bigbrain-outreach-draft/SKILL.md` |
 | Send explicitly authorized BigBrain Outreach messages and log verified delivery | `skills/bigbrain-outreach-send/SKILL.md` |
 | Review responses and template effectiveness for messages already logged in BigBrain Outreach | `skills/bigbrain-outreach-track/SKILL.md` |
+
+| Run a bounded end-to-end Outreach pass or resume an existing outreach heartbeat | `skills/bigbrain-outreach-run/SKILL.md` |
