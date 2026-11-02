@@ -1120,6 +1120,9 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
       .deal-record-summary { max-width: 920px; white-space: pre-wrap; overflow: visible; text-overflow: clip; }
       .deals-page .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       .deals-page { width: 100%; max-width: 1080px; margin: 0 auto; gap: 10px; padding: 0 4px 20px; }
+      .deals-page.deals-page-kanban { max-width: none; }
+      .deals-page-kanban > :not(.deal-view-panel),
+      .deals-page-kanban .deal-view-panel > :not([role="tabpanel"]) { width: 100%; max-width: 1072px; margin-left: auto; margin-right: auto; }
       .deals-page .overlay-head { align-items: flex-start; padding: 10px 0 0; }
       .deals-page .deal-export { display: grid; justify-items: end; gap: 6px; }
       .deals-page .deal-view-toolbar { display: flex; align-items: center; gap: 12px; }

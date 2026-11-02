@@ -224,7 +224,9 @@ date to prevent edits racing an archive action.
 Deals and Deal introductions default to kanban and each have an icon toggle
 for list and kanban layouts, with accessible names, keyboard navigation and a
 visible selected state. Retain each view's layout independently within the session.
-Both layouts use the same search and filters.
+Both layouts use the same search and filters. Kanban boards use the full available
+overlay width; keep the toolbar, filters and list view centred at their existing
+readable width.
 
 Introduction kanban groups by introduction stage, independent of the parent deal
 and arrangement option. Cards show parties, parent deal, purpose, arrangement

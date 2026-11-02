@@ -407,7 +407,7 @@ export function DealsPanel({ onOpenPage }) {
   const noun = showingIntroductions ? 'introduction' : 'deal';
 
   return (
-    <section className="overlay-page deals-page">
+    <section className={`overlay-page deals-page${layout === 'kanban' ? ' deals-page-kanban' : ''}`}>
       <h1 className="sr-only">Deals</h1>
       <div className="deal-view-toolbar">
         <div className="deal-view-tabs" role="tablist" aria-label="Deals views">
