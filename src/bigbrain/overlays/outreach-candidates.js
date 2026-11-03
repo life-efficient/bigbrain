@@ -8,17 +8,23 @@ import { addOutreachProspect, enrollOutreachEntity, enrollQualifiedOutreachOrgan
 export const OUTREACH_CANDIDATE_SCHEMA = Object.freeze({
   version: 1, storage: 'overlay_records', record_type: 'candidate', owner_scope: 'brain_and_member',
   statuses: ['pending', 'approved', 'rejected', 'linked'],
-  fields: ['kind', 'name', 'audience_id', 'role', 'organization_name', 'location', 'segment_values', 'source_url', 'fit_reason', 'contact_channels', 'draft_message', 'draft_channel', 'status', 'page_slug', 'resolution_note', 'match_dismissal_note', 'history', 'revision'],
+  fields: ['kind', 'name', 'audience_id', 'role', 'organization_name', 'location', 'segment_values', 'source_url', 'fit_reason', 'summary', 'contact_channels', 'draft_message', 'draft_channel', 'status', 'page_slug', 'resolution_note', 'match_dismissal_note', 'history', 'revision'],
   canonical_page_creation: 'owning_brain_after_approval',
 });
 const overlayId = 'outreach';
 const key = (ownerKey, scopeKey, recordType = 'candidate') => ({ ownerKey, overlayId, recordType, scopeKey });
-const response = record => ({ id: record.scope_key, ...record.data, created_at: record.created_at, updated_at: record.updated_at });
+const response = record => ({ id: record.scope_key, summary: '', ...record.data, created_at: record.created_at, updated_at: record.updated_at });
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const cleanName = value => String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 function text(value, label, { required = false, limit = 8000 } = {}) {
   if (value == null && !required) return '';
   if (typeof value !== 'string' || value.length > limit || (required && !value.trim())) throw fail(`Provide ${label}.`);
+  return value.trim();
+}
+function candidateSummary(value) {
+  if (typeof value !== 'string' || value.length > 280 || /[\r\n\u0085\u2028\u2029]/u.test(value)) {
+    throw fail('Provide a one-line summary of up to 280 characters.');
+  }
   return value.trim();
 }
 function identifier(value) {
@@ -51,6 +57,7 @@ function fields(input) {
     organization_name: text(input.organization_name, 'organization name', { limit: 1000 }),
     location: text(input.location, 'location', { limit: 1000 }),
     source_url: url(input.source_url), fit_reason: text(input.fit_reason, 'fit evidence', { required: true }),
+    ...(input.summary !== undefined ? { summary: candidateSummary(input.summary) } : {}),
     contact_channels: channels(input.contact_channels),
   };
 }
@@ -96,13 +103,29 @@ export async function createOutreachCandidate(db, input, { actor = null, now = n
     const existing = await getOverlayRecord(tx, key(owner, id));
     const segmentValues = validateOutreachSegmentValues(input?.segment_values, audience.data.segments);
     if (existing) {
-      if (Object.entries({ ...data, segment_values: segmentValues }).every(([field, value]) => JSON.stringify(existing.data[field] ?? (field === 'segment_values' ? {} : undefined)) === JSON.stringify(value))) return response(existing);
+      if (Object.entries({ ...data, segment_values: segmentValues }).every(([field, value]) => JSON.stringify(existing.data[field] ?? (field === 'segment_values' ? {} : field === 'summary' ? '' : undefined)) === JSON.stringify(value))) return response(existing);
       throw fail('This candidate identifier is already used for different research.', 409);
     }
     if (!isActiveOutreachAudience(audience.data)) throw fail('Resume this audience before adding candidates.', 409);
     return response(await upsertOverlayRecord(tx, { ...key(owner, id), data: { ...data, segment_values: segmentValues, status: 'pending', page_slug: '', revision: 1, resolution_note: '', match_dismissal_note: '', history: [] }, now }));
   });
 }
+export async function updateOutreachCandidateSummary(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor), id = identifier(input?.id);
+  const summary = candidateSummary(input?.summary);
+  return outreachMutation(db, owner, async tx => {
+    const existing = await getOverlayRecord(tx, key(owner, id));
+    if (!existing) throw fail('Candidate not found.', 404);
+    if (!Number.isSafeInteger(input.expected_revision) || existing.data.revision !== input.expected_revision) throw fail('Candidate changed. Refresh before editing.', 409);
+    if ((existing.data.summary || '') === summary) return response(existing);
+    return response(await upsertOverlayRecord(tx, {
+      ...key(owner, id),
+      now,
+      data: { ...existing.data, summary, revision: existing.data.revision + 1 },
+    }));
+  });
+}
+
 export async function setOutreachCandidateSegments(db, input, { actor = null, now = new Date() } = {}) {
   const owner = outreachOwnerKey(actor), id = identifier(input?.id);
   return outreachMutation(db, owner, async tx => {

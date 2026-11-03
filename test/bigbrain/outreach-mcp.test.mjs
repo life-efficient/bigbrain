@@ -149,13 +149,23 @@ test('Organization approval queues source evidence, survives a filing interrupti
   }));
   const input = { kind: 'organizations', audience_id: audience.id, source_url: 'https://example.com/team', fit_reason: 'Direct investment remit' };
   const pending = value(await call('candidates/create', { ...input, id: 'nova', name: 'Nova Holdings', location: 'Riyadh', segment_values: { location: ['Riyadh'] } }));
-  const matched = value(await call('candidates/create', { ...input, id: 'acme', name: 'Acme' }));
+  const matched = value(await call('candidates/create', { ...input, id: 'acme', name: 'Acme', summary: 'Investment group.' }));
+  assert.equal(matched.summary, 'Investment group.');
+  assert.equal(pending.summary, '');
   const rejected = value(await call('candidates/create', { ...input, name: 'Outside scope' }));
   assert.equal(value(await call('organizations/ready', { audience_id: audience.id })).total, 0);
   value(await call('candidates/resolve', { id: rejected.id, expected_revision: rejected.revision, decision: 'reject' }));
   failure(await call('candidates/resolve', { id: matched.id, expected_revision: matched.revision, decision: 'approve' }), /suggested Brain matches/i);
   value(await call('candidates/resolve', { id: matched.id, expected_revision: matched.revision, decision: 'link', page_slug: 'organizations/acme' }));
-  const approved = value(await call('candidates/resolve', { id: pending.id, expected_revision: pending.revision, decision: 'approve' }));
+  const approval = value(await call('candidates/resolve', { id: pending.id, expected_revision: pending.revision, decision: 'approve' }));
+  const summaryInput = { id: pending.id, expected_revision: approval.revision, summary: 'Riyadh-based direct investor.' };
+  failure(await call('candidates/update_summary', { ...summaryInput, summary: 'Line one\nLine two' }), /one-line/i);
+  const approved = value(await call('candidates/update_summary', summaryInput));
+  assert.deepEqual(approved.history, approval.history);
+  assert.equal(approved.status, 'approved');
+  assert.equal(approved.fit_reason, input.fit_reason);
+  assert.equal(approved.source_url, input.source_url);
+  failure(await call('candidates/update_summary', summaryInput), /changed/i);
   failure(await call('candidates/resolve', { id: pending.id, expected_revision: pending.revision, decision: 'approve' }), /changed/i);
   const filters = { audience_id: audience.id, segment_filters: { location: ['Riyadh'] } };
   let [ready] = value(await call('organizations/ready', filters)).organizations;
@@ -163,6 +173,7 @@ test('Organization approval queues source evidence, survives a filing interrupti
   assert.equal(ready.candidate_id, approved.id);
   assert.equal(ready.candidate_revision, approved.revision);
   assert.equal(ready.source_url, input.source_url);
+  assert.equal(ready.summary, summaryInput.summary);
   assert.equal(ready.fit_reason, input.fit_reason);
   assert.equal(ready.page_slug, null);
   assert.deepEqual(ready.matches, []);
@@ -193,6 +204,7 @@ test('Organization approval queues source evidence, survives a filing interrupti
   assert.deepEqual(results[0].segment_values, { location: ['Riyadh'] });
   const directory = value(await call('organizations/list', { audience_id: audience.id, page_slug: 'organizations/nova' })).organizations[0];
   assert.equal(directory.audience_memberships[0].candidate_id, pending.id);
+  assert.equal(directory.audience_memberships[0].summary, summaryInput.summary);
   assert.deepEqual(directory.audience_memberships[0].segment_values, { location: ['Riyadh'] });
 
   value(await call('organizations/record_discovery', { audience_id: audience.id, page_slug: results[0].page_slug, expected_revision: 0, checked_at: new Date(Date.now() - 1000).toISOString(), notes: 'Checked the current leadership roster.' }));

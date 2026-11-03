@@ -79,6 +79,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
       audience_name: audienceMap.get(candidate.audience_id)?.name || '',
       segment_values: candidate.segment_values,
       fit_reason: candidate.fit_reason,
+      summary: candidate.summary,
       source_url: candidate.source_url,
       location: candidate.location,
     });

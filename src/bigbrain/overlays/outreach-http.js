@@ -1,4 +1,4 @@
-import { createOutreachCandidate, resolveAndEnrollOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft } from './outreach-candidates.js';
+import { createOutreachCandidate, resolveAndEnrollOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft, updateOutreachCandidateSummary } from './outreach-candidates.js';
 import { getOutreachContext } from './outreach-context.js';
 import { getPagesBySlugs, listPages } from '../db.js';
 import {
@@ -25,6 +25,7 @@ const mutations = {
   '/candidates': createOutreachCandidate,
   '/candidates/segments': setOutreachCandidateSegments,
   '/candidates/update-draft': updateOutreachCandidateDraft,
+  '/candidates/update_summary': updateOutreachCandidateSummary,
   '/candidates/resolve': resolveAndEnrollOutreachCandidate,
   '/entities/enroll': enrollOutreachEntity,
   '/entities/review': reviewOutreachEntity,

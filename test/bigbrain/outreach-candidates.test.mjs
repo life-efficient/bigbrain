@@ -97,6 +97,12 @@ test('Candidate HTTP flow links existing pages into owner-local outreach and exp
     assert.equal(resolved.prospects[0].page_slug, 'people/alice');
     assert.equal(resolved.prospects[0].status, 'pending', 'Identity matching is not qualification approval');
     assert.equal(resolved.prospects[0].fit_reason, discovery.fit_reason);
+    const linkedCandidate = resolved.candidates[0];
+    const summarized = await call('/candidates/update_summary', 'POST', { id: linkedCandidate.id, expected_revision: linkedCandidate.revision, summary: 'Current investment lead at Acme.' });
+    assert.equal(summarized.candidates[0].summary, 'Current investment lead at Acme.');
+    assert.equal(summarized.candidates[0].status, linkedCandidate.status);
+    assert.equal(summarized.candidates[0].fit_reason, linkedCandidate.fit_reason);
+    assert.deepEqual(summarized.candidates[0].history, linkedCandidate.history);
     const context = await call('/context?page_slug=people/alice');
     assert.equal(context.page_slug, 'people/alice');
     assert.equal(context.sources[0].page_slug, 'people/alice');

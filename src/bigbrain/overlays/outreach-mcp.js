@@ -2,7 +2,7 @@ import { isActiveOutreachAudience, matchesOutreachSegments, normalizeOutreachSeg
 import { createHash } from 'node:crypto';
 import { getOverlayRecord, listOverlayRecords, upsertOverlayRecord } from '../overlay-store.js';
 import * as outreach from './outreach.js';
-import { createOutreachCandidate, resolveAndEnrollOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft } from './outreach-candidates.js';
+import { createOutreachCandidate, resolveAndEnrollOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft, updateOutreachCandidateSummary } from './outreach-candidates.js';
 import { getOutreachContext } from './outreach-context.js';
 
 const str = description => ({ type: 'string', description });
@@ -56,6 +56,7 @@ read('organizations/ready', 'Fetch approved organization candidates and qualifie
     name: candidate.name,
     location: candidate.location,
     fit_reason: candidate.fit_reason,
+    summary: candidate.summary,
     source_url: candidate.source_url,
     matches: candidate.matches,
     segment_values: candidate.segment_values,
@@ -117,11 +118,13 @@ read('context', 'Read cited canonical and linked relationship evidence, timeline
 
 write('audiences/create', 'Create an audience; supplied target_organization_slugs directs people discovery at specific companies. Stable creation ID makes retries safe.', object({ id, ...audienceFields }, ['name', 'description']), outreach.createOutreachAudience);
 write('audiences/update', 'Update an audience using its exact current revision; preserve paused/priority state and supported specific organization targets.', object({ id, expected_revision: revision, ...audienceFields }, ['id', 'expected_revision']), outreach.updateOutreachAudience);
+const candidateSummary = { ...str('Concise, sourced one-line description of the candidate. Empty string clears it.'), maxLength: 280 };
 const contacts = { type: 'array', maxItems: 30, items: object({ channel, value: str('Published personal contact URL or email') }, ['channel', 'value']) };
-write('candidates/create', 'Stage sourced person or organization research without creating a canonical page. Existing match suggestions must be explicitly resolved before new-page approval.', object({ id, kind: { type: 'string', enum: ['people', 'organizations'] }, name: str('Candidate name'), audience_id: id, role: str('Current role'), organization_name: str('Unverified organization hint'), location: str('Supported professional location'), source_url: str('HTTP evidence source'), fit_reason: str('Sourced audience fit'), contact_channels: contacts, segment_values: outreachSegmentsSchema }, ['kind', 'name', 'audience_id', 'source_url', 'fit_reason']), createOutreachCandidate);
+write('candidates/create', 'Stage sourced person or organization research without creating a canonical page. Existing match suggestions must be explicitly resolved before new-page approval.', object({ id, kind: { type: 'string', enum: ['people', 'organizations'] }, name: str('Candidate name'), audience_id: id, role: str('Current role'), organization_name: str('Unverified organization hint'), location: str('Supported professional location'), source_url: str('HTTP evidence source'), fit_reason: str('Sourced audience fit'), summary: candidateSummary, contact_channels: contacts, segment_values: outreachSegmentsSchema }, ['kind', 'name', 'audience_id', 'source_url', 'fit_reason']), createOutreachCandidate);
 const assignmentSchema = object({ id, expected_revision: revision, segment_values: outreachSegmentsSchema }, ['id', 'expected_revision', 'segment_values']);
 write('candidates/segments', 'Replace the candidate’s subsegment assignments with configured audience values.', assignmentSchema, setOutreachCandidateSegments);
 write('prospects/segments', 'Replace the prospect’s subsegment assignments with configured audience values.', assignmentSchema, outreach.setOutreachProspectSegments);
+write('candidates/update_summary', 'Set the one-line candidate description. Preserves fit evidence, source and review status.', object({ id, expected_revision: revision, summary: candidateSummary }, ['id', 'expected_revision', 'summary']), updateOutreachCandidateSummary);
 write('candidates/update_draft', 'Save personalized proposed text and channel on an unapproved or approved person candidate before canonical filing. Does not create a page, approve, qualify or send; after filing copy into a canonical message draft and approve exact saved text separately.', object({ id, expected_revision: revision, message: str('Exact proposed personal message'), channel }, ['id', 'expected_revision', 'message', 'channel']), updateOutreachCandidateDraft);
 write('candidates/resolve', 'Approve or reject an organization candidate with no canonical page required. An approved organization is ready for people research. Resolve any suggested identity match before filing. Link the verified canonical organization to qualify it without a second approval. Person candidates retain their separate identity and prospect review.', object({ id, expected_revision: revision, decision: { type: 'string', enum: ['approve', 'link', 'approve_new', 'reject'] }, page_slug: page, resolution_note: str('Optional for an organization; required identity resolution evidence for a person'), match_dismissal_note: str('Why suggested name matches are different identities') }, ['id', 'expected_revision', 'decision']), resolveAndEnrollOutreachCandidate);
 write('entities/enroll', 'Enroll an existing canonical person or organization page into Outreach; creates no page and no qualification.', object({ page_slug: page }, ['page_slug']), outreach.enrollOutreachEntity);
