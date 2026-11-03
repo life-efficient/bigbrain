@@ -1,7 +1,8 @@
+import { isActiveOutreachAudience, matchesOutreachSegments, normalizeOutreachSegments, outreachSegmentsSchema, validateOutreachSegmentValues } from './outreach-segments.js';
 import { createHash } from 'node:crypto';
 import { getOverlayRecord, listOverlayRecords, upsertOverlayRecord } from '../overlay-store.js';
 import * as outreach from './outreach.js';
-import { createOutreachCandidate, resolveOutreachCandidate, updateOutreachCandidateDraft } from './outreach-candidates.js';
+import { createOutreachCandidate, resolveOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft } from './outreach-candidates.js';
 import { getOutreachContext } from './outreach-context.js';
 
 const str = description => ({ type: 'string', description });
@@ -11,8 +12,10 @@ const page = str('Canonical Brain page slug, no .md.');
 const id = str('Stable record identifier. Reuse creation IDs when retrying.');
 const channel = { type: 'string', enum: ['linkedin', 'x', 'email'] };
 const status = { type: 'string', enum: ['pending', 'qualified', 'rejected'] };
-const audienceFields = { name: str('Audience name'), description: str('Target description'), inclusion_criteria: str('Required location and role criteria'), exclusion_criteria: str('Exclusions'), relevance: str('Reason to connect'), channel: { type: 'string', enum: ['linkedin'] }, status: { type: 'string', enum: ['priority', 'active', 'paused'] }, starred: { type: 'boolean' }, target_organization_slugs: { type: 'array', items: page, maxItems: 100, description: 'Canonical target companies. Nonempty means discover people directly at these organizations.' } };
+const audienceFields = { segments: outreachSegmentsSchema, name: str('Audience name'), description: str('Target description'), inclusion_criteria: str('Required location and role criteria'), exclusion_criteria: str('Exclusions'), relevance: str('Reason to connect'), channel: { type: 'string', enum: ['linkedin'] }, status: { type: 'string', enum: ['priority', 'active', 'paused', 'archived'] }, starred: { type: 'boolean' }, target_organization_slugs: { type: 'array', items: page, maxItems: 100, description: 'Canonical target companies. Nonempty means discover people directly at these organizations.' } };
 const listFields = { audience_id: id, status: str('Optional exact persisted review/delivery status'), page_slug: page, limit: { type: 'integer', minimum: 1, maximum: 100, default: 25 }, cursor: { type: 'integer', minimum: 0, default: 0, description: 'Offset returned as next_cursor; follow until null.' } };
+const segmentListFields = { ...listFields, segment_filters: outreachSegmentsSchema };
+const segmentableLists = new Set(['candidates', 'organizations', 'people', 'prospects', 'messages']);
 const operations = [];
 function read(action, description, schema, run) { operations.push({ action, description, schema, run, read: true }); }
 function write(action, description, schema, run) { operations.push({ action, description, schema, run }); }
@@ -21,21 +24,21 @@ read('get', 'Read authenticated Brain Outreach configuration, schema and queue c
   return { brain: p.brain, overlay: p.overlay, entity_schema: p.entity_schema, candidate_schema: p.candidate_schema, summary: p.summary, counts: Object.fromEntries(['audiences', 'candidates', 'organizations', 'people', 'prospects', 'templates', 'messages', 'annotations'].map(key => [key, p[key]?.length || 0])) };
 });
 for (const key of ['audiences', 'candidates', 'organizations', 'people', 'prospects', 'templates', 'messages', 'annotations']) {
-  read(`${key}/list`, `List owner-scoped Outreach ${key} with filters and pagination. Canonical people and organization facts are hydrated from Brain pages; state is in the overlay. Follow next_cursor for full coverage.`, object({ ...listFields, ...(key === 'candidates' ? { kind: { type: 'string', enum: ['people', 'organizations'] } } : {}), ...(key === 'messages' ? { channel, approval_status: { type: 'string', enum: ['pending', 'approved'] }, response_status: { type: 'string', enum: ['unchecked', 'replied', 'no_reply'] } } : {}) }), async (config, db, args, options) => {
+  read(`${key}/list`, `List owner-scoped Outreach ${key} with filters and pagination. Canonical people and organization facts are hydrated from Brain pages; state is in the overlay. Follow next_cursor for full coverage.`, object({ ...(segmentableLists.has(key) ? segmentListFields : listFields), ...(key === 'candidates' ? { kind: { type: 'string', enum: ['people', 'organizations'] } } : {}), ...(key === 'messages' ? { channel, approval_status: { type: 'string', enum: ['pending', 'approved'] }, response_status: { type: 'string', enum: ['unchecked', 'replied', 'no_reply'] } } : {}) }), async (config, db, args, options) => {
     const p = await outreach.buildOutreachPayload(config, db, options);
     let rows = p[key] || [];
     if (key === 'people') rows = rows.map(row => ({ ...row, audience_reviews: p.prospects.filter(prospect => prospect.page_slug === row.page_slug && (!args.audience_id || prospect.audience_id === args.audience_id)).map(({ person, ...review }) => review) }));
     if (args.audience_id) rows = rows.filter(row => audienceMatches(p, key, row, args.audience_id));
     for (const field of ['status', 'kind', 'page_slug', 'channel', 'approval_status', 'response_status']) if (args[field] !== undefined) rows = rows.filter(row => key === 'people' && field === 'status' ? row.audience_reviews.some(review => review.status === args.status) : (row[field] ?? (field === 'approval_status' ? 'pending' : undefined)) === args[field]);
-    return paginate(key, rows, args);
+    return paginate(key, filterSegments(p, key, rows, args), args);
   });
 }
-read('organizations/ready', 'Fetch qualified organizations for people research, including supplied audience target companies. Returns existing linked people and outreach context identifiers so the skill can continue incrementally. Does not infer that an organization has been fully researched.', object(listFields), async (config, db, args, options) => {
+read('organizations/ready', 'Fetch qualified organizations for people research, including supplied audience target companies. Returns existing linked people and outreach context identifiers so the skill can continue incrementally. Does not infer that an organization has been fully researched.', object(segmentListFields), async (config, db, args, options) => {
   const p = await outreach.buildOutreachPayload(config, db, options);
-  const active = p.audiences.filter(a => a.status !== 'paused' && (!args.audience_id || a.id === args.audience_id));
+  const active = p.audiences.filter(a => isActiveOutreachAudience(a) && (!args.audience_id || a.id === args.audience_id));
   const markers = await discoveryMarkers(db, options.actor);
   const rows = p.organizations.flatMap(org => org.status !== 'qualified' || !org.page ? [] : active.filter(a => audienceMatches(p, 'organizations', org, a.id)).filter(a => !markers.some(marker => marker.page_slug === org.page_slug && marker.audience_id === a.id)).map(a => ({ ...org, audience_id: a.id, audience_name: a.name, discovery_revision: 0 })));
-  return paginate('organizations', rows, args);
+  return paginate('organizations', filterSegments(p, 'organizations', rows, args), args);
 });
 write('organizations/record_discovery', 'Record completed people-research scope for a qualified organization and audience. Stores checked_at and evidence notes so organizations/ready can continue incrementally. Do not mark incomplete or blocked research complete; report gaps instead.', object({ page_slug: page, audience_id: id, expected_revision: { type: 'integer', minimum: 0, description: '0 for first completion; exact marker revision for later updates.' }, checked_at: str('Actual ISO research completion timestamp'), notes: str('Completed search scope, sources, people found and remaining gaps') }, ['page_slug', 'audience_id', 'expected_revision', 'checked_at', 'notes']), async (db, args, options) => {
   const ownerKey = outreach.outreachOwnerKey(options.actor);
@@ -46,7 +49,7 @@ write('organizations/record_discovery', 'Record completed people-research scope 
   if (typeof args.notes !== 'string' || !args.notes.trim() || args.notes.length > 8000) throw new Error('Provide completed research evidence notes.');
   return outreach.outreachMutation(db, ownerKey, async tx => {
     const p = await outreach.buildOutreachPayload({}, tx, options);
-    if (!p.organizations.some(org => org.page_slug === args.page_slug && org.status === 'qualified') || !p.audiences.some(a => a.id === args.audience_id)) throw new Error('Choose a qualified organization and available audience.');
+    if (!p.organizations.some(org => org.page_slug === args.page_slug && org.status === 'qualified') || !p.audiences.some(a => a.id === args.audience_id && isActiveOutreachAudience(a))) throw new Error('Choose a qualified organization and active audience.');
     const current = await getOverlayRecord(tx, key);
     if (!Number.isSafeInteger(args.expected_revision) || args.expected_revision !== (current?.data.revision || 0)) throw new Error('Research marker changed. Read its current revision before updating.');
     if (current && checkedAt < current.data.checked_at) throw new Error('Research completion cannot move backward.');
@@ -58,47 +61,50 @@ read('organizations/discovery_history', 'List owner-scoped organization people-r
   const rows = (await discoveryMarkers(db, options.actor)).filter(row => (!args.audience_id || row.audience_id === args.audience_id) && (!args.page_slug || row.page_slug === args.page_slug));
   return paginate('discoveries', rows, args);
 });
-read('people/ready', 'Fetch pending or qualified person/audience prospects needing a draft. Excludes paused audiences, unavailable canonical people and prior non-cancelled outreach on the chosen channel. Inspect Brain context before drafting.', object({ ...listFields, channel }), async (config, db, args, options) => {
+read('people/ready', 'Fetch pending or qualified person/audience prospects needing a draft. Excludes paused and archived audiences, unavailable canonical people and prior non-cancelled outreach on the chosen channel. Inspect Brain context before drafting.', object({ ...segmentListFields, channel }), async (config, db, args, options) => {
   const p = await outreach.buildOutreachPayload(config, db, options);
   const rows = p.prospects.filter(prospect => {
     const a = p.audiences.find(a => a.id === prospect.audience_id);
     const selectedChannel = args.channel || a?.channel || 'linkedin';
-    return ['pending', 'qualified'].includes(prospect.status) && (!args.status || prospect.status === args.status) && prospect.person && a && a.status !== 'paused' && (!args.audience_id || a.id === args.audience_id) && (!args.page_slug || prospect.page_slug === args.page_slug) && !p.messages.some(m => m.page_slug === prospect.page_slug && m.channel === selectedChannel && m.status !== 'cancelled');
+    return ['pending', 'qualified'].includes(prospect.status) && (!args.status || prospect.status === args.status) && prospect.person && a && isActiveOutreachAudience(a) && (!args.audience_id || a.id === args.audience_id) && (!args.page_slug || prospect.page_slug === args.page_slug) && !p.messages.some(m => m.page_slug === prospect.page_slug && m.channel === selectedChannel && m.status !== 'cancelled');
   });
-  return paginate('prospects', rows, args);
+  return paginate('prospects', filterSegments(p, 'prospects', rows, args), args);
 });
-read('messages/ready', 'Fetch exact approved drafts ready for an explicitly authorized send. Requires qualified person, available canonical page, a found personal route on the selected channel and non-paused audience. Returns delivery_contact for destination verification. An approved draft is not itself authorization to transmit. Never performs a send.', object({ ...listFields, channel }), async (config, db, args, options) => {
+read('messages/ready', 'Fetch exact approved drafts ready for an explicitly authorized send. Requires qualified person, available canonical page, a found personal route on the selected channel and an active or priority audience. Returns delivery_contact for destination verification. An approved draft is not itself authorization to transmit. Never performs a send.', object({ ...segmentListFields, channel }), async (config, db, args, options) => {
   const p = await outreach.buildOutreachPayload(config, db, options);
-  const rows = p.messages.filter(m => m.status === 'draft' && m.approval_status === 'approved' && m.approved_message === m.message && m.person && p.prospects.some(p => p.id === m.prospect_id && p.status === 'qualified') && p.audiences.some(a => a.id === m.audience_id && a.status !== 'paused') && (!args.audience_id || m.audience_id === args.audience_id) && (!args.channel || m.channel === args.channel) && (!args.page_slug || m.page_slug === args.page_slug));
+  const rows = p.messages.filter(m => m.status === 'draft' && m.approval_status === 'approved' && m.approved_message === m.message && m.person && p.prospects.some(p => p.id === m.prospect_id && p.status === 'qualified') && p.audiences.some(a => a.id === m.audience_id && isActiveOutreachAudience(a)) && (!args.audience_id || m.audience_id === args.audience_id) && (!args.channel || m.channel === args.channel) && (!args.page_slug || m.page_slug === args.page_slug));
   const contactable = rows.map(message => ({ ...message, delivery_contact: message.person.contact_channels?.find(contact => contact.channel === message.channel) })).filter(message => message.delivery_contact);
-  return paginate('messages', contactable, args);
+  return paginate('messages', filterSegments(p, 'messages', contactable, args), args);
 });
-read('messages/due', 'Fetch sent messages due for a response check at a fixed as_of. Uses persisted exponential-backoff next_check_at; legacy sends without it fall back to last_checked_at or sent_at. Excludes confirmed replies and includes paused audiences. Read the actual conversation before recording an outcome.', object({ ...listFields, as_of: str('ISO cutoff; returned as_of must be reused for every page of this batch.') }), async (config, db, args, options) => {
+read('messages/due', 'Fetch sent messages due for a response check at a fixed as_of. Uses persisted exponential-backoff next_check_at; legacy sends without it fall back to last_checked_at or sent_at. Excludes confirmed replies and includes paused and archived audiences. Read the actual conversation before recording an outcome.', object({ ...segmentListFields, as_of: str('ISO cutoff; returned as_of must be reused for every page of this batch.') }), async (config, db, args, options) => {
   const asOf = args.as_of ? date(args.as_of) : new Date().toISOString();
   const p = await outreach.buildOutreachPayload(config, db, options);
   const rows = p.messages.filter(m => m.status === 'sent' && m.response_status !== 'replied' && (!args.audience_id || m.audience_id === args.audience_id) && (!args.page_slug || m.page_slug === args.page_slug)).map(m => ({ ...m, due_at: m.next_check_at || m.last_checked_at || m.sent_at })).filter(m => m.due_at && Date.parse(m.due_at) <= Date.parse(asOf)).sort((a, b) => a.due_at.localeCompare(b.due_at) || a.id.localeCompare(b.id));
-  return { ...paginate('messages', rows, args), as_of: asOf };
+  return { ...paginate('messages', filterSegments(p, 'messages', rows, args), args), as_of: asOf };
 });
 read('context', 'Read cited canonical and linked relationship evidence, timelines and owner-local previous outreach for a person or organization. Page existence or a matching name does not establish familiarity; external conversations remain unchecked.', object({ page_slug: page, limit: { type: 'integer', minimum: 1, maximum: 50 } }, ['page_slug']), (config, db, args, options) => getOutreachContext(db, { ...args, actor: options.actor }));
 
 write('audiences/create', 'Create an audience; supplied target_organization_slugs directs people discovery at specific companies. Stable creation ID makes retries safe.', object({ id, ...audienceFields }, ['name', 'description']), outreach.createOutreachAudience);
 write('audiences/update', 'Update an audience using its exact current revision; preserve paused/priority state and supported specific organization targets.', object({ id, expected_revision: revision, ...audienceFields }, ['id', 'expected_revision']), outreach.updateOutreachAudience);
 const contacts = { type: 'array', maxItems: 30, items: object({ channel, value: str('Published personal contact URL or email') }, ['channel', 'value']) };
-write('candidates/create', 'Stage sourced person or organization research without creating a canonical page. Existing match suggestions must be explicitly resolved before new-page approval.', object({ id, kind: { type: 'string', enum: ['people', 'organizations'] }, name: str('Candidate name'), audience_id: id, role: str('Current role'), organization_name: str('Unverified organization hint'), location: str('Supported professional location'), source_url: str('HTTP evidence source'), fit_reason: str('Sourced audience fit'), contact_channels: contacts }, ['kind', 'name', 'audience_id', 'source_url', 'fit_reason']), createOutreachCandidate);
+write('candidates/create', 'Stage sourced person or organization research without creating a canonical page. Existing match suggestions must be explicitly resolved before new-page approval.', object({ id, kind: { type: 'string', enum: ['people', 'organizations'] }, name: str('Candidate name'), audience_id: id, role: str('Current role'), organization_name: str('Unverified organization hint'), location: str('Supported professional location'), source_url: str('HTTP evidence source'), fit_reason: str('Sourced audience fit'), contact_channels: contacts, segment_values: outreachSegmentsSchema }, ['kind', 'name', 'audience_id', 'source_url', 'fit_reason']), createOutreachCandidate);
+const assignmentSchema = object({ id, expected_revision: revision, segment_values: outreachSegmentsSchema }, ['id', 'expected_revision', 'segment_values']);
+write('candidates/segments', 'Replace the candidate’s subsegment assignments with configured audience values.', assignmentSchema, setOutreachCandidateSegments);
+write('prospects/segments', 'Replace the prospect’s subsegment assignments with configured audience values.', assignmentSchema, outreach.setOutreachProspectSegments);
 write('candidates/update_draft', 'Save personalized proposed text and channel on an unapproved or approved person candidate before canonical filing. Does not create a page, approve, qualify or send; after filing copy into a canonical message draft and approve exact saved text separately.', object({ id, expected_revision: revision, message: str('Exact proposed personal message'), channel }, ['id', 'expected_revision', 'message', 'channel']), updateOutreachCandidateDraft);
 write('candidates/resolve', 'Resolve candidate identity by linking an existing canonical page, rejecting, or approving new-page filing. Approval does not create a page or send anything. Link enrolls canonical pages and pending people prospects; a partial enrollment failure requires read-back before repair.', object({ id, expected_revision: revision, decision: { type: 'string', enum: ['link', 'approve_new', 'reject'] }, page_slug: page, resolution_note: str('Evidence for the identity decision'), match_dismissal_note: str('Why suggested name matches are different identities') }, ['id', 'expected_revision', 'decision', 'resolution_note']), async (db, args, options) => {
   const candidate = await resolveOutreachCandidate(db, args, options);
   if (candidate.status === 'linked') {
     await outreach.enrollOutreachEntity(db, { page_slug: candidate.page_slug }, options);
     const p = await outreach.buildOutreachPayload({}, db, options);
-    if (candidate.kind === 'people' && p.audiences.find(a => a.id === candidate.audience_id)?.status !== 'paused') await outreach.addOutreachProspect(db, { audience_id: candidate.audience_id, page_slug: candidate.page_slug, fit_reason: candidate.fit_reason, source_url: candidate.source_url }, options);
+    if (candidate.kind === 'people' && isActiveOutreachAudience(p.audiences.find(a => a.id === candidate.audience_id))) await outreach.addOutreachProspect(db, { audience_id: candidate.audience_id, page_slug: candidate.page_slug, fit_reason: candidate.fit_reason, source_url: candidate.source_url, segment_values: candidate.segment_values }, options);
   }
   return candidate;
 });
 write('entities/enroll', 'Enroll an existing canonical person or organization page into Outreach; creates no page and no qualification.', object({ page_slug: page }, ['page_slug']), outreach.enrollOutreachEntity);
 write('entities/review', 'Record organization qualification and notes with revision protection. Identity linking is not qualification.', object({ page_slug: page, expected_revision: revision, status, review_note: str('Evidence and review notes') }, ['page_slug', 'expected_revision', 'status']), outreach.reviewOutreachEntity);
 write('affiliations/upsert', 'Record a sourced person/organization affiliation. Preserve evidence and history; company hints alone do not establish affiliation.', object({ person_slug: page, organization_slug: page, role: str('Verified role'), source_url: str('HTTP evidence'), status: { type: 'string', enum: ['active', 'ended'] }, expected_revision: revision }, ['person_slug', 'organization_slug', 'role', 'source_url']), outreach.setOutreachAffiliation);
-write('prospects/add', 'Add an existing person to an audience with fit evidence. Leaves person pending qualification and enrolls the canonical page.', object({ audience_id: id, page_slug: page, fit_reason: str('Sourced fit evidence'), source_url: str('HTTP evidence') }, ['audience_id', 'page_slug', 'fit_reason', 'source_url']), outreach.addOutreachProspect);
+write('prospects/add', 'Add an existing person to an audience with fit evidence. Leaves person pending qualification and enrolls the canonical page.', object({ audience_id: id, page_slug: page, fit_reason: str('Sourced fit evidence'), source_url: str('HTTP evidence'), segment_values: outreachSegmentsSchema }, ['audience_id', 'page_slug', 'fit_reason', 'source_url']), outreach.addOutreachProspect);
 write('prospects/review', 'Record person/audience qualification and review notes. Inspect canonical relationship context first.', object({ id, expected_revision: revision, status, review_note: str('Review note') }, ['id', 'expected_revision', 'status']), outreach.reviewOutreachProspect);
 const templateFields = { audience_id: id, name: str('Template name'), body: str('Exact template message'), channel, status: { type: 'string', enum: ['active', 'paused'] } };
 write('templates/create', 'Create an audience/channel message template. Multiple active variants can be sampled and evaluated.', object({ id, ...templateFields }, ['audience_id', 'name', 'body', 'channel']), outreach.createOutreachTemplate);
@@ -139,6 +145,25 @@ function audienceMatches(payload, key, row, audienceId) {
   if (key === 'people') return payload.prospects.some(p => p.page_slug === row.page_slug && p.audience_id === audienceId);
   if (key === 'organizations') return payload.candidates.some(c => c.kind === 'organizations' && c.status === 'linked' && c.page_slug === row.page_slug && c.audience_id === audienceId) || payload.audiences.some(a => a.id === audienceId && a.target_organization_slugs?.includes(row.page_slug)) || row.people?.some(person => payload.prospects.some(p => p.page_slug === person.page_slug && p.audience_id === audienceId));
   return false;
+}
+function filterSegments(payload, key, rows, args) {
+  const filters = normalizeOutreachSegments(args.segment_filters);
+  if (!Object.keys(filters).length) return rows;
+  if (!args.audience_id) throw new Error('Choose an audience when filtering subsegments.');
+  const audience = payload.audiences.find(row => row.id === args.audience_id);
+  if (!audience) throw new Error('Audience not found.');
+  validateOutreachSegmentValues(filters, audience.segments);
+  const matches = row => row.audience_id === audience.id && matchesOutreachSegments(row.segment_values, filters);
+  if (key === 'candidates' || key === 'prospects') return rows.filter(matches);
+  const prospects = payload.prospects.filter(matches);
+  const people = new Set(prospects.map(row => row.page_slug));
+  if (key === 'people') return rows.filter(row => people.has(row.page_slug));
+  if (key === 'messages') {
+    const ids = new Set(prospects.map(row => row.id));
+    return rows.filter(row => ids.has(row.prospect_id));
+  }
+  const organizations = new Set(payload.candidates.filter(row => row.kind === 'organizations' && row.status === 'linked' && matches(row)).map(row => row.page_slug));
+  return rows.filter(row => (!row.audience_id || row.audience_id === audience.id) && (organizations.has(row.page_slug) || row.people?.some(person => people.has(person.page_slug))));
 }
 function date(value) { const parsed = new Date(value); if (typeof value !== 'string' || !Number.isFinite(parsed.getTime())) throw new Error('Use a valid ISO as_of timestamp.'); return parsed.toISOString(); }
 

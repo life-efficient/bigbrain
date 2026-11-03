@@ -1,3 +1,4 @@
+import { isActiveOutreachAudience, normalizeOutreachSegments, validateOutreachSegmentValues } from './outreach-segments.js';
 import { buildCandidatePayload, OUTREACH_CANDIDATE_SCHEMA } from './outreach-candidates.js';
 import { getOutreachContext } from './outreach-context.js';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
@@ -33,7 +34,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
     const id = record.data.audience_id;
     prospectCounts.set(id, (prospectCounts.get(id) || 0) + 1);
   }
-  const audiences = audienceRecords.map(record => ({ ...response(record), starred: record.data.starred === true, target_organization_slugs: record.data.target_organization_slugs || [], discovery_mode: record.data.target_organization_slugs?.length ? 'direct_people' : 'organizations' }))
+  const audiences = audienceRecords.map(record => ({ ...response(record), segments: record.data.segments || {}, starred: record.data.starred === true, target_organization_slugs: record.data.target_organization_slugs || [], discovery_mode: record.data.target_organization_slugs?.length ? 'direct_people' : 'organizations' }))
     .sort((a, b) => Number(b.starred) - Number(a.starred)
       || (prospectCounts.get(b.id) || 0) - (prospectCounts.get(a.id) || 0)
       || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -51,6 +52,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
     const person = pageMap.get(row.page_slug);
     return {
       ...row,
+      segment_values: row.segment_values || {},
       audience_name: audienceMap.get(row.audience_id)?.name || '',
       person: person ? { slug: person.slug, title: person.title, summary: person.summary || '', contact_channels: contacts.get(person.slug) || [] } : null,
     };
@@ -69,7 +71,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   return {
     candidates: await buildCandidatePayload(db, { actor }),
     candidate_schema: OUTREACH_CANDIDATE_SCHEMA,
-    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 5 },
+    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 6 },
     ...directory,
     entity_schema: OUTREACH_ENTITY_SCHEMA,
     affiliations,
@@ -110,6 +112,12 @@ export async function updateOutreachAudience(db, input, { actor = null, now = ne
     checkRevision(existing, input?.expected_revision);
     const data = audienceFields({ ...existing.data, ...input });
     await validateAudienceOrganizations(tx, data.target_organization_slugs);
+    if (input?.segments !== undefined) {
+      const memberships = await Promise.all(['prospect', 'candidate'].map(kind => listAll(tx, owner, kind)));
+      for (const record of memberships.flat()) {
+        if (record.data.audience_id === id) validateOutreachSegmentValues(record.data.segment_values, data.segments);
+      }
+    }
     return save(tx, owner, 'audience', id, { ...data, revision: existing.data.revision + 1 }, now);
   });
 }
@@ -133,7 +141,7 @@ export async function addOutreachProspect(db, input, { actor = null, now = new D
       await enrollEntity(tx, owner, pageSlug, now);
       return response(existing);
     }
-    if (audience.data.status === 'paused') throw problem('Resume this audience before adding prospects.', 409);
+    if (!isActiveOutreachAudience(audience.data)) throw problem('Resume this audience before adding prospects.', 409);
     await enrollEntity(tx, owner, pageSlug, now);
     return save(tx, owner, 'prospect', id, {
       audience_id: audienceId,
@@ -141,11 +149,25 @@ export async function addOutreachProspect(db, input, { actor = null, now = new D
       fit_reason: fitReason,
       source_url: sourceUrl,
       discovered_at: discoveredAt,
+      segment_values: validateOutreachSegmentValues(input?.segment_values, audience.data.segments),
       status: 'pending',
       review_note: '',
       reviewed_at: null,
       revision: 1,
     }, now);
+  });
+}
+
+export async function setOutreachProspectSegments(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor);
+  const id = identifier(input?.id);
+  return mutate(db, owner, async tx => {
+    const existing = await requireRecord(tx, owner, 'prospect', id);
+    checkRevision(existing, input?.expected_revision);
+    const audience = await requireRecord(tx, owner, 'audience', existing.data.audience_id);
+    if (input?.segment_values === undefined) throw problem('Provide subsegment values or an empty map.', 400);
+    const segmentValues = validateOutreachSegmentValues(input.segment_values, audience.data.segments);
+    return save(tx, owner, 'prospect', id, { ...existing.data, segment_values: segmentValues, revision: existing.data.revision + 1 }, now);
   });
 }
 
@@ -354,6 +376,7 @@ function audienceFields(input) {
   const targets = [...new Set((input?.target_organization_slugs || []).map(value => entitySlug(value)))];
   return {
     target_organization_slugs: targets,
+    segments: normalizeOutreachSegments(input?.segments),
     starred: input?.starred ?? false,
     name: text(input?.name, 'Audience name', { required: true, max: 160 }),
     description: text(input?.description, 'Description', { required: true }),
@@ -361,7 +384,7 @@ function audienceFields(input) {
     exclusion_criteria: text(input?.exclusion_criteria, 'Exclusion criteria'),
     relevance: text(input?.relevance, 'Reason to connect'),
     channel: choice(input?.channel ?? 'linkedin', ['linkedin'], 'Channel'),
-    status: choice(input?.status ?? 'active', ['priority', 'active', 'paused'], 'Audience status'),
+    status: choice(input?.status ?? 'active', ['priority', 'active', 'paused', 'archived'], 'Audience status'),
   };
 }
 
@@ -500,7 +523,7 @@ export async function sampleOutreachMessage(db, input, { actor = null, now = new
     if (prospect.data.status === 'rejected') throw problem('A rejected prospect cannot receive a new draft.', 409);
     if (!isPerson(await getPageRecord(tx, prospect.data.page_slug))) throw problem('The person page is no longer available.', 409);
     const audience = await requireRecord(tx, owner, 'audience', prospect.data.audience_id);
-    if (audience.data.status === 'paused') throw problem('Resume this audience before preparing a message.', 409);
+    if (!isActiveOutreachAudience(audience.data)) throw problem('Resume this audience before preparing a message.', 409);
     const priorMessages = await listAll(tx, owner, 'message');
     if (priorMessages.some((row) => row.data.page_slug === prospect.data.page_slug && row.data.channel === channel && row.data.status !== 'cancelled')) {
       throw problem('This person already has an outreach message on this channel. Review the existing conversation.', 409);
@@ -548,6 +571,8 @@ export async function updateOutreachDraft(db, input, { actor = null, now = new D
     const existing = await requireRecord(tx, owner, 'message', id);
     checkRevision(existing, input?.expected_revision);
     if (existing.data.status !== 'draft') throw problem('Only a draft can be edited.', 409);
+    const audience = await requireRecord(tx, owner, 'audience', existing.data.audience_id);
+    if (!isActiveOutreachAudience(audience.data)) throw problem('Resume this audience before preparing a message.', 409);
     if (message === existing.data.message) return response(existing);
     return save(tx, owner, 'message', id, {
       ...existing.data, message,
@@ -565,6 +590,8 @@ export async function approveOutreachMessage(db, input, { actor = null, now = ne
     const existing = await requireRecord(tx, owner, 'message', id);
     checkRevision(existing, input?.expected_revision);
     if (existing.data.status !== 'draft') throw problem('Only a draft can be approved.', 409);
+    const audience = await requireRecord(tx, owner, 'audience', existing.data.audience_id);
+    if (!isActiveOutreachAudience(audience.data)) throw problem('Resume this audience before preparing a message.', 409);
     if (existing.data.approval_status === 'approved') return response(existing);
     return save(tx, owner, 'message', id, {
       ...existing.data,

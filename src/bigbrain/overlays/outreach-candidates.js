@@ -1,3 +1,4 @@
+import { isActiveOutreachAudience, validateOutreachSegmentValues } from './outreach-segments.js';
 import { randomUUID } from 'node:crypto';
 import { getPageRecord, getPagesBySlugs, listPages } from '../db.js';
 import { normalizeCanonicalPageSlug } from '../page-links.js';
@@ -7,7 +8,7 @@ import { outreachOwnerKey, outreachContactChannels, outreachMutation } from './o
 export const OUTREACH_CANDIDATE_SCHEMA = Object.freeze({
   version: 1, storage: 'overlay_records', record_type: 'candidate', owner_scope: 'brain_and_member',
   statuses: ['pending', 'approved', 'rejected', 'linked'],
-  fields: ['kind', 'name', 'audience_id', 'role', 'organization_name', 'location', 'source_url', 'fit_reason', 'contact_channels', 'draft_message', 'draft_channel', 'status', 'page_slug', 'resolution_note', 'match_dismissal_note', 'history', 'revision'],
+  fields: ['kind', 'name', 'audience_id', 'role', 'organization_name', 'location', 'segment_values', 'source_url', 'fit_reason', 'contact_channels', 'draft_message', 'draft_channel', 'status', 'page_slug', 'resolution_note', 'match_dismissal_note', 'history', 'revision'],
   canonical_page_creation: 'owning_brain_after_approval',
 });
 const overlayId = 'outreach';
@@ -85,7 +86,7 @@ export async function buildCandidatePayload(db, { actor = null } = {}) {
   }
   const kinds = [...new Set(records.map(record => record.data.kind))];
   const index = new Map(await Promise.all(kinds.map(async kind => [kind, await pages(db, kind)])));
-  return Promise.all(records.map(async record => ({ ...response(record), matches: await matchOutreachCandidate(db, record.data, { canonicalPages: index.get(record.data.kind) }) })));
+  return Promise.all(records.map(async record => ({ ...response(record), segment_values: record.data.segment_values || {}, matches: await matchOutreachCandidate(db, record.data, { canonicalPages: index.get(record.data.kind) }) })));
 }
 export async function createOutreachCandidate(db, input, { actor = null, now = new Date() } = {}) {
   const owner = outreachOwnerKey(actor), id = input?.id == null ? randomUUID() : identifier(input.id), data = fields(input);
@@ -93,13 +94,29 @@ export async function createOutreachCandidate(db, input, { actor = null, now = n
     const audience = await getOverlayRecord(tx, key(owner, data.audience_id, 'audience'));
     if (!audience) throw fail('Audience not found.', 404);
     const existing = await getOverlayRecord(tx, key(owner, id));
+    const segmentValues = validateOutreachSegmentValues(input?.segment_values, audience.data.segments);
     if (existing) {
-      if (Object.entries(data).every(([field, value]) => JSON.stringify(existing.data[field]) === JSON.stringify(value))) return response(existing);
+      if (Object.entries({ ...data, segment_values: segmentValues }).every(([field, value]) => JSON.stringify(existing.data[field] ?? (field === 'segment_values' ? {} : undefined)) === JSON.stringify(value))) return response(existing);
       throw fail('This candidate identifier is already used for different research.', 409);
     }
-    return response(await upsertOverlayRecord(tx, { ...key(owner, id), data: { ...data, status: 'pending', page_slug: '', revision: 1, resolution_note: '', match_dismissal_note: '', history: [] }, now }));
+    if (!isActiveOutreachAudience(audience.data)) throw fail('Resume this audience before adding candidates.', 409);
+    return response(await upsertOverlayRecord(tx, { ...key(owner, id), data: { ...data, segment_values: segmentValues, status: 'pending', page_slug: '', revision: 1, resolution_note: '', match_dismissal_note: '', history: [] }, now }));
   });
 }
+export async function setOutreachCandidateSegments(db, input, { actor = null, now = new Date() } = {}) {
+  const owner = outreachOwnerKey(actor), id = identifier(input?.id);
+  return outreachMutation(db, owner, async tx => {
+    const existing = await getOverlayRecord(tx, key(owner, id));
+    if (!existing) throw fail('Candidate not found.', 404);
+    if (!Number.isSafeInteger(input.expected_revision) || existing.data.revision !== input.expected_revision) throw fail('Candidate changed. Refresh before editing.', 409);
+    const audience = await getOverlayRecord(tx, key(owner, existing.data.audience_id, 'audience'));
+    if (!audience) throw fail('Audience not found.', 404);
+    if (input?.segment_values === undefined) throw fail('Provide subsegment values or an empty map.');
+    const segmentValues = validateOutreachSegmentValues(input.segment_values, audience.data.segments);
+    return response(await upsertOverlayRecord(tx, { ...key(owner, id), now, data: { ...existing.data, segment_values: segmentValues, revision: existing.data.revision + 1 } }));
+  });
+}
+
 export async function resolveOutreachCandidate(db, input, { actor = null, now = new Date() } = {}) {
   const owner = outreachOwnerKey(actor), id = identifier(input?.id);
   if (!['link', 'approve_new', 'reject'].includes(input.decision)) throw fail('Choose link, approve_new or reject.');
@@ -140,6 +157,8 @@ export async function updateOutreachCandidateDraft(db, input, { actor = null, no
     const existing = await getOverlayRecord(tx, key(owner, id));
     if (!existing) throw fail('Candidate not found.', 404);
     if (!Number.isSafeInteger(input.expected_revision) || existing.data.revision !== input.expected_revision) throw fail('Candidate changed. Refresh before editing.', 409);
+    const audience = await getOverlayRecord(tx, key(owner, existing.data.audience_id, 'audience'));
+    if (!isActiveOutreachAudience(audience?.data)) throw fail('Resume this audience before preparing a message.', 409);
     if (existing.data.kind !== 'people' || !['pending', 'approved'].includes(existing.data.status)) throw fail('Only an unlinked person candidate can hold proposed message text.', 409);
     if (existing.data.draft_message === input.message && existing.data.draft_channel === input.channel) return response(existing);
     return response(await upsertOverlayRecord(tx, { ...key(owner, id), now, data: { ...existing.data, draft_message: input.message, draft_channel: input.channel, draft_updated_at: new Date(now).toISOString(), revision: existing.data.revision + 1 } }));

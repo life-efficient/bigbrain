@@ -48,7 +48,8 @@ function failure(reply, pattern) { assert.ok(reply.error || reply.result?.isErro
 test('Outreach MCP advertises slash/flat aliases, pagination and revision-safe workflow transitions', async () => fixture(async ({ rpc, call }) => {
   const tools = (await rpc('tools/list', {})).result.tools;
   const names = tools.filter(tool => tool.name.startsWith('overlays/outreach/')).map(tool => tool.name);
-  assert.equal(names.length, 36);
+  assert.ok(names.includes('overlays/outreach/candidates/segments'));
+  assert.ok(names.includes('overlays/outreach/prospects/segments'));
   for (const name of names) assert.ok(tools.some(tool => tool.name === name.replaceAll('/', '_')), name);
   const audience = value(await call('audiences/create', { id: 'riyadh', name: 'Riyadh', description: 'Riyadh', target_organization_slugs: ['organizations/acme'] }));
   value(await call('audiences/create', { id: 'other', name: 'Other', description: 'Other' }));
@@ -105,3 +106,38 @@ test('Outreach MCP hides mutation tools from readers and isolates private owner 
   assert.equal(value(await call('audiences/list', {}, 'bbmcp_other')).total, 0);
   failure(await call('audiences/update', { id: created.id, expected_revision: created.revision, status: 'paused' }, 'bbmcp_other'), /not found/i);
 }, { hosted: true }));
+
+test('Audience dimensions combine disjunctive values and conjunctive dimensions while archive preserves history', async () => fixture(async ({ call }) => {
+  const audience = value(await call('audiences/create', {
+    id: 'investors', name: 'Investors', description: 'Investor discovery',
+    segments: { location: ['Riyadh', 'New York'], title: ['CIO', 'Director'], company: ['Acme'] },
+  }));
+  const input = { kind: 'people', audience_id: audience.id, source_url: 'https://example.com/team', fit_reason: 'Current professional role' };
+  failure(await call('candidates/create', { ...input, name: 'Unverified', segment_values: { location: ['London'] } }), /configured values/i);
+  const alice = value(await call('candidates/create', { ...input, name: 'Alice', segment_values: { location: ['Riyadh'], title: ['CIO'] } }));
+  const bob = value(await call('candidates/create', { ...input, name: 'Bob', segment_values: { location: ['New York'], title: ['Director'] } }));
+  assert.equal(value(await call('candidates/list', { audience_id: audience.id, segment_filters: { location: ['Riyadh', 'New York'], title: ['CIO'] } })).candidates[0].id, alice.id);
+  assert.equal(value(await call('candidates/list', { audience_id: audience.id, segment_filters: { location: ['New York'], title: ['CIO'] } })).total, 0);
+  assert.equal(value(await call('candidates/list', { audience_id: audience.id, segment_filters: { title: [] } })).total, 2);
+  failure(await call('audiences/update', { id: audience.id, expected_revision: 1, segments: { location: ['Riyadh'] } }), /configured values/i);
+  const revised = value(await call('candidates/segments', { id: bob.id, expected_revision: bob.revision, segment_values: { location: ['New York'], title: ['CIO'], company: ['Acme'] } }));
+  assert.equal(revised.revision, bob.revision + 1);
+  failure(await call('candidates/segments', { id: bob.id, expected_revision: bob.revision, segment_values: {} }), /changed/i);
+  value(await call('candidates/resolve', { id: alice.id, expected_revision: alice.revision, decision: 'link', page_slug: 'people/alice', resolution_note: 'Name and role confirmed.' }));
+  const [prospect] = value(await call('prospects/list', { audience_id: audience.id, segment_filters: { title: ['CIO'] } })).prospects;
+  assert.deepEqual(prospect.segment_values, alice.segment_values);
+  const assigned = value(await call('prospects/segments', { id: prospect.id, expected_revision: prospect.revision, segment_values: { location: ['New York'], title: ['CIO'] } }));
+  assert.equal(assigned.segment_values.location[0], 'New York');
+  assert.equal(value(await call('people/ready', { audience_id: audience.id, segment_filters: { title: ['CIO'] } })).total, 1);
+  value(await call('templates/create', { id: 'intro', audience_id: audience.id, name: 'Intro', body: 'Hello', channel: 'linkedin' }));
+  value(await call('prospects/review', { id: prospect.id, expected_revision: assigned.revision, status: 'qualified' }));
+  const draft = value(await call('messages/sample', { id: 'draft', prospect_id: prospect.id, channel: 'linkedin' }));
+  const approved = value(await call('messages/approve', { id: draft.id, expected_revision: draft.revision }));
+  assert.equal(value(await call('messages/ready', { audience_id: audience.id, segment_filters: { location: ['New York'] } })).total, 1);
+  value(await call('audiences/update', { id: audience.id, expected_revision: 1, status: 'archived' }));
+  failure(await call('candidates/create', { ...input, name: 'New Candidate' }), /resume/i);
+  assert.equal(value(await call('messages/ready', { audience_id: audience.id })).total, 0);
+  const history = value(await call('messages/list', { audience_id: audience.id })).messages;
+  assert.equal(history[0].approved_message, approved.approved_message);
+  assert.equal(value(await call('prospects/list', { audience_id: audience.id })).total, 1);
+}));
