@@ -122,6 +122,20 @@ export const outreachStyles = `
 .outreach-modal-head { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 .outreach-modal-head h2 { margin:0; font-size:19px; font-weight:600; letter-spacing:-.02em; }
 .outreach-modal-description { font-size:12px; line-height:1.6; margin:8px 0 20px; color:var(--muted); }
+.outreach-segments { display:grid; gap:10px; }
+.outreach-segments strong { font-size:13px; }
+.outreach-segment-definition { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:end; }
+.outreach-segment-definition > :last-child { grid-column:1/-1; }
+.outreach-segment-options { min-width:0; border:0; margin:0; padding:0; }
+.outreach-segment-options legend { padding:0; margin-bottom:5px; color:var(--muted); font-size:12px; }
+.outreach-segment-options > div { display:flex; flex-wrap:wrap; gap:6px; }
+.outreach-segment-options .graph-button { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.outreach-segment-options .graph-button[aria-pressed="true"] { background:var(--ink); color:var(--surface); }
+.outreach-segment-summary { margin:0; }
+.outreach-segment-filters { flex-shrink:0; padding:8px 0; }
+.outreach-segment-filters summary { cursor:pointer; font-size:12px; }
+.outreach-segment-filters .outreach-segments { padding-top:10px; max-height:25vh; overflow:auto; }
+.outreach-archive-toggle { display:inline-flex; align-items:center; gap:6px; }
 .outreach-editor-form { display:grid; gap:16px; }
 .outreach-field { display:grid; gap:7px; min-width:0; font-size:12px; }
 .outreach-field > span,.outreach-channel > span { color:var(--muted); font-size:12px; }

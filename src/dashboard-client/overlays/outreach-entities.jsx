@@ -4,17 +4,18 @@ import { Building2, Check, ExternalLink, Pencil, Plus, RotateCcw, Users, X } fro
 import { BrainContext } from './outreach-candidates.jsx';
 import { AnnotatedText } from './outreach-feedback.jsx';
 import { IconButton } from '../components/icon-button.jsx';
+import { matchesSegments } from './outreach-segments.jsx';
 import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, HeaderFilters, Field, request, safeUrl, useSubmit } from './outreach-controls.jsx';
 
-export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onEditAffiliation, busy, audienceFilter, onAudienceFilterChange, renderProspectReview, onReviewOrganization, onAddProspect, onOpenSidecar, sidecarPreview, sidecarContainer, renderProspectActions }) {
+export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onEditAffiliation, busy, audienceFilter, onAudienceFilterChange, selectableAudiences, segmentFilters, renderProspectReview, onReviewOrganization, onAddProspect, onOpenSidecar, sidecarPreview, sidecarContainer, renderProspectActions }) {
   const isPeople = type === 'people';
   const rows = data?.[type] || [];
   const [reviewFilter, setReviewFilter] = useState('all');
-  const entries = row => (data.prospects || []).filter(prospect => prospect.page_slug === row.page_slug && (audienceFilter === 'all' || prospect.audience_id === audienceFilter) && (reviewFilter === 'all' || prospect.status === reviewFilter));
+  const entries = row => (data.prospects || []).filter(prospect => prospect.page_slug === row.page_slug && (audienceFilter === 'all' || prospect.audience_id === audienceFilter) && (reviewFilter === 'all' || prospect.status === reviewFilter) && matchesSegments(prospect.segment_values, segmentFilters));
   const filtered = rows.filter(row => isPeople
     ? (audienceFilter === 'all' && reviewFilter === 'all') || entries(row).length
-    : (reviewFilter === 'all' || (row.status || 'pending') === reviewFilter) && (audienceFilter === 'all' || row.people?.some(person => (data.prospects || []).some(prospect => prospect.page_slug === person.page_slug && prospect.audience_id === audienceFilter))));
+    : (reviewFilter === 'all' || (row.status || 'pending') === reviewFilter) && (audienceFilter === 'all' || row.people?.some(person => (data.prospects || []).some(prospect => prospect.page_slug === person.page_slug && prospect.audience_id === audienceFilter && matchesSegments(prospect.segment_values, segmentFilters)))));
   const statusLabel = status => ({ pending: 'Pending review', qualified: 'Qualified', rejected: 'Not a fit' }[status || 'pending']);
   const opener = useRef(null);
   const selectedSlug = sidecarPreview?.kind === 'outreach-entity' && sidecarPreview.entityType === type ? sidecarPreview.slug : null;
@@ -37,7 +38,7 @@ export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onE
     </div>);
   return <>
     <HeaderFilters container={filterContainer}><div className="outreach-filters">
-      <Select aria-label="Filter by audience" value={audienceFilter} onValueChange={onAudienceFilterChange} options={[{ value: 'all', label: 'All audiences' }, ...(data.audiences || []).map(audience => ({ value: audience.id, label: audience.name }))]} />
+      <Select aria-label="Filter by audience" value={audienceFilter} onValueChange={onAudienceFilterChange} options={[{ value: 'all', label: 'All audiences' }, ...(selectableAudiences || data.audiences || []).map(audience => ({ value: audience.id, label: audience.status === 'archived' ? `${audience.name} (archived)` : audience.name }))]} />
       <Select aria-label="Filter by review status" value={reviewFilter} onValueChange={setReviewFilter} options={[{ value: 'all', label: 'All statuses' }, { value: 'pending', label: 'Pending review' }, { value: 'qualified', label: 'Qualified' }, { value: 'rejected', label: 'Not a fit' }]} />
       {isPeople ? <button type="button" className="graph-button" onClick={onAddProspect}><Plus size={14} />Add to audience</button> : null}
     </div></HeaderFilters>
@@ -46,7 +47,7 @@ export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onE
       <div className="outreach-entity-compact-copy"><button type="button" className="outreach-entity-open outreach-person-link" aria-expanded={selectedSlug === row.page_slug} onClick={event => { opener.current = event.currentTarget; onOpenSidecar({ status: 'overlay', kind: 'outreach-entity', entityType: type, slug: row.page_slug, title: row.page?.title || row.page_slug }); }}>{row.page?.title || row.page_slug}</button>
       {isPeople ? <p className="meta">{row.organization_slugs?.map(slug => { const org = row.organizations?.find(item => item?.slug === slug); const affiliation = data.affiliations?.find(item => item.person_slug === row.page_slug && item.organization_slug === slug && item.status !== 'ended'); return [affiliation?.role, org?.title || slug].filter(Boolean).join(' · '); }).join('; ') || 'No organization linked'}</p> : null}{isPeople ? <ContactChannels channels={row.contact_channels} /> : null}</div>
       <div className="outreach-entity-compact-review">{isPeople ? entries(row).length ? entries(row).map(prospect => <div className="outreach-entity-review-row" key={prospect.id} title={prospect.audience_name}><span className={`outreach-status ${prospect.status}`}>{statusLabel(prospect.status)}</span>{renderProspectActions(prospect)}</div>) : <span className="outreach-status">Not in an audience</span> : organizationReview(row)}</div>
-    </article>)}</div> : <div className="outreach-empty">{isPeople ? <Users size={24} /> : <Building2 size={24} />}<h2>{rows.length ? 'No matches' : `No ${type} yet`}</h2><p>{rows.length ? 'Try another audience or review status.' : `Add ${isPeople ? 'a person' : 'an organization'} from your Brain to track them here.`}</p></div>}
+    </article>)}</div> : <div className="outreach-empty">{isPeople ? <Users size={24} /> : <Building2 size={24} />}<h2>{rows.length ? 'No matches' : `No ${type} yet`}</h2><p>{rows.length ? 'Try another audience, subsegment, or review status.' : `Add ${isPeople ? 'a person' : 'an organization'} from your Brain to track them here.`}</p></div>}
     {selectedSlug && sidecarContainer && rows.find(row => row.page_slug === selectedSlug) ? createPortal(details(rows.find(row => row.page_slug === selectedSlug)), sidecarContainer) : null}
   </>;
 }

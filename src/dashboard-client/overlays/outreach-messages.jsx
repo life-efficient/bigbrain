@@ -119,7 +119,7 @@ export function OutreachMessages({ filterContainer, messages, audiences, onOpenP
   }
   return <>
     <HeaderFilters container={filterContainer}><div className="outreach-filters">
-      <Select aria-label="Message audience" value={audience} onValueChange={setAudience} options={[{ value: 'all', label: 'All audiences' }, ...audiences.map(item => ({ value: item.id, label: item.name }))]} />
+      <Select aria-label="Message audience" value={audience} onValueChange={setAudience} options={[{ value: 'all', label: 'All audiences' }, ...audiences.filter(item => item.status !== 'archived' || messages.some(message => message.audience_id === item.id)).map(item => ({ value: item.id, label: item.status === 'archived' ? `${item.name} (archived)` : item.name }))]} />
       <Select aria-label="Message status" value={filter} onValueChange={setFilter} options={[{ value: 'all', label: 'All messages' }, { value: 'draft', label: 'Drafts' }, { value: 'sent', label: 'Sent' }, { value: 'unchecked', label: 'Awaiting response review' }, { value: 'replied', label: 'Responded' }, { value: 'no_reply', label: 'No response' }, { value: 'cancelled', label: 'Cancelled' }]} />
     </div></HeaderFilters>
     {error ? <p role="alert" className="outreach-inline-error">{error}</p> : null}
