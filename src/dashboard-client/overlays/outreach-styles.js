@@ -6,7 +6,6 @@ export const outreachStyles = `
 .outreach-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
 .outreach-toolbar h1 { margin:0 6px 0 0; font-size:22px; letter-spacing:-.035em; flex-shrink:0; }
 .outreach-header-filters { flex:1; min-width:0; }
-.outreach-header-filters:has(.outreach-stage-organization) { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 .outreach-header-filters:empty { min-width:0; }
 .outreach-header-filters:has(> *) { min-width:340px; }
 .outreach-header-filters .outreach-filters { flex-wrap:nowrap; gap:6px; }
@@ -149,12 +148,6 @@ export const outreachStyles = `
 .outreach-modal-footer { display:flex; gap:8px; justify-content:flex-end; margin-top:6px; padding-top:16px; border-top:1px solid var(--line); }
 .outreach-selected-person { display:flex; justify-content:space-between; align-items:center; gap:12px; background:var(--surface); padding:10px 12px; border-radius:7px; }
 .outreach-selected-person strong { font-weight:500; font-size:13px; }
-.outreach-person-results { border:1px solid var(--line); border-radius:7px; max-height:220px; overflow:auto; padding:4px; }
-.outreach-person-results > button { display:grid; text-align:left; gap:4px; width:100%; border:0; background:none; color:var(--ink); padding:9px 10px; border-radius:5px; cursor:pointer; font:inherit; }
-.outreach-person-results > button:hover,.outreach-person-results > button:focus-visible { background:var(--surface); }
-.outreach-person-results strong { font-weight:500; font-size:13px; }
-.outreach-person-results span { color:var(--muted); font-size:11px; line-height:1.5; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.outreach-person-results p { padding:7px 10px; margin:0; font-size:12px; }
 .outreach-page :focus,.outreach-modal :focus,.outreach-modal:focus { outline:none; }
 .outreach-page button:disabled,.outreach-modal button:disabled { opacity:.5; cursor:not-allowed; }
 .outreach-page .graph-button,.outreach-modal .graph-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; }

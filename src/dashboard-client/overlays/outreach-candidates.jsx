@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Link, Pencil, Plus, X } from 'lucide-react';
-import { SegmentAssignmentEditor, SegmentChoices, SegmentSummary, matchesSegments } from './outreach-segments.jsx';
-import { Select } from '../components/select.jsx';
-import { Editor, EditorFooter, Field, HeaderFilters, request, useSubmit } from './outreach-controls.jsx';
+import { Check, Link, Pencil, X } from 'lucide-react';
+import { SegmentAssignmentEditor, SegmentSummary, matchesSegments } from './outreach-segments.jsx';
+import { Field, request } from './outreach-controls.jsx';
 
 const candidateStyles = `
 .outreach-staged { display:grid; gap:10px; flex-shrink:0; }
@@ -19,9 +18,8 @@ const candidateStyles = `
 `;
 const statusLabel = value => ({ pending: 'Needs review', approved: 'Approved · awaiting page', rejected: 'Rejected', linked: 'Linked to Brain' }[value] || value);
 
-export function StagedCandidates({ type, filterContainer, data, audienceFilter, segmentFilters, showArchived, onUpdated, onOpenPage, onOpenSidecar, sidecarPreview, sidecarContainer }) {
+export function StagedCandidates({ type, data, audienceFilter, segmentFilters, showArchived, onUpdated, onOpenPage, onOpenSidecar, sidecarPreview, sidecarContainer }) {
   const isOrganization = type === 'organizations';
-  const [creating, setCreating] = useState(false);
   const [segmentEditor, setSegmentEditor] = useState(null);
   const segmentOpener = useRef(null);
   const [note, setNote] = useState('');
@@ -34,7 +32,6 @@ export function StagedCandidates({ type, filterContainer, data, audienceFilter, 
   const selectedId = sidecarPreview?.kind === 'outreach-candidate' ? sidecarPreview.candidateId : null;
   const candidate = (data?.candidates || []).find(item => item.id === selectedId && item.kind === type);
   const audiences = data?.audiences || [];
-  const editableAudiences = audiences.filter(audience => ['active', 'priority'].includes(audience.status));
   const candidateAudience = audiences.find(audience => audience.id === candidate?.audience_id);
   const organizationApprovalBlocked = isOrganization && !['active', 'priority'].includes(candidateAudience?.status);
   const exactMatch = isOrganization && candidate?.matches?.some(match => match.reasons?.includes('contact'));
@@ -57,13 +54,11 @@ export function StagedCandidates({ type, filterContainer, data, audienceFilter, 
     opener.current = event.currentTarget;
     onOpenSidecar({ status: 'overlay', kind: 'outreach-candidate', candidateId: candidate.id, title: candidate.name });
   }
-  const stageButton = <button type="button" className={`graph-button${isOrganization ? ' outreach-stage-organization' : ''}`} disabled={!editableAudiences.length} onClick={event => { opener.current = event.currentTarget; setCreating(true); }}><Plus size={14} />Stage {isOrganization ? 'organization' : 'person'}</button>;
   return <><style>{candidateStyles}</style>
-    {isOrganization ? <HeaderFilters container={filterContainer}>{stageButton}</HeaderFilters> : <section className="outreach-staged" aria-label="Staged discoveries">
-      <div className="outreach-card-heading"><span className="meta">{candidates.length ? `${candidates.length} staged discoveries` : 'Discoveries'}</span>{stageButton}</div>
+    {!isOrganization && candidates.length ? <section className="outreach-staged" aria-label="Staged discoveries">
+      <div className="outreach-card-heading"><span className="meta">{candidates.length} staged discoveries</span></div>
       {candidates.length ? <div className="outreach-staged-list">{candidates.map(item => <article className="outreach-candidate-card" key={item.id}><div><button type="button" className="outreach-person-link" onClick={event => open(item, event)}>{item.name}</button><p className="meta">{[item.role, item.organization_name, item.location].filter(Boolean).join(' · ')}</p></div><span className="outreach-status">{statusLabel(item.status)}</span></article>)}</div> : null}
-    </section>}
-    {creating ? <CandidateEditor type={type} audiences={editableAudiences} initialAudience={audienceFilter} onClose={() => setCreating(false)} opener={opener} onSaved={next => { onUpdated(next); setCreating(false); }} /> : null}
+    </section> : null}
     {segmentEditor ? <SegmentAssignmentEditor collection="candidates" record={segmentEditor} segments={audiences.find(audience => audience.id === segmentEditor.audience_id)?.segments || {}} onClose={() => setSegmentEditor(null)} onSaved={next => { onUpdated(next); setSegmentEditor(null); }} onReloaded={onUpdated} opener={segmentOpener} /> : null}
     {candidate && sidecarContainer ? createPortal(<div className="outreach-candidate-detail">
       <div className="outreach-card-heading"><span className="outreach-status">{statusLabel(candidate.status)}</span>{Object.keys(candidateAudience?.segments || {}).length ? <button className="graph-button" type="button" onClick={event => { segmentOpener.current = event.currentTarget; setSegmentEditor(candidate); }}><Pencil size={13} />Edit subsegments</button> : null}</div>
@@ -88,23 +83,6 @@ export function StagedCandidates({ type, filterContainer, data, audienceFilter, 
       {error ? <p className="outreach-inline-error" role="alert">{error}</p> : null}
     </div>, sidecarContainer) : null}
   </>;
-}
-
-function CandidateEditor({ type, audiences, initialAudience, onClose, onSaved, opener }) {
-  const [values, setValues] = useState({ name: '', role: '', organization_name: '', location: '', audience_id: audiences.find(audience => audience.id === initialAudience)?.id || audiences[0]?.id || '', segment_values: {}, source_url: '', fit_reason: '', channel: 'linkedin', contact: '' });
-  const { saving, savingRef, submit, error } = useSubmit(onSaved);
-  const change = (field, value) => setValues(current => ({ ...current, [field]: value }));
-  return <Editor title={`Stage ${type === 'people' ? 'person' : 'organization'}`} description="Keep research pending while checking identity and existing Brain context." saving={saving} savingRef={savingRef} onClose={onClose} opener={opener}><form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); const { contact, channel, ...payload } = values; submit('/candidates', { ...payload, kind: type, ...(contact.trim() ? { contact_channels: [{ channel, value: contact.trim() }] } : {}) }); }}>
-    <Field label="Name"><input required maxLength={300} disabled={saving} value={values.name} onChange={event => change('name', event.target.value)} /></Field>
-    <Field label="Audience"><Select aria-label="Candidate audience" value={values.audience_id} disabled={saving} onValueChange={value => setValues(current => ({ ...current, audience_id: value, segment_values: {} }))} options={audiences.map(item => ({ value: item.id, label: item.name }))} /></Field>
-    {type === 'people' ? <><Field label="Role"><input disabled={saving} value={values.role} onChange={event => change('role', event.target.value)} /></Field><Field label="Organization"><input disabled={saving} value={values.organization_name} onChange={event => change('organization_name', event.target.value)} /></Field></> : null}
-    <Field label="Location"><input disabled={saving} value={values.location} onChange={event => change('location', event.target.value)} /></Field>
-    <SegmentChoices segments={audiences.find(audience => audience.id === values.audience_id)?.segments} selected={values.segment_values} onChange={selected => change('segment_values', selected)} disabled={saving} />
-    <Field label="Research source"><input required type="url" disabled={saving} value={values.source_url} onChange={event => change('source_url', event.target.value)} /></Field>
-    <Field label="Why they fit"><textarea required rows={3} disabled={saving} maxLength={8000} value={values.fit_reason} onChange={event => change('fit_reason', event.target.value)} /></Field>
-    {type === 'people' ? <><Field label="Personal contact channel"><Select aria-label="Personal contact channel" value={values.channel} disabled={saving} onValueChange={value => change('channel', value)} options={[{ value: 'linkedin', label: 'LinkedIn' }, { value: 'x', label: 'X' }, { value: 'email', label: 'Email' }]} /></Field><Field label="Profile URL or published email"><input disabled={saving} value={values.contact} onChange={event => change('contact', event.target.value)} /></Field></> : null}
-    <EditorFooter saving={saving} error={error} disabled={!values.audience_id} label="Stage discovery" />
-  </form></Editor>;
 }
 
 export function BrainContext({ page_slug, onOpenPage }) {

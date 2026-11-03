@@ -1,13 +1,13 @@
 import { createPortal } from 'react-dom';
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ExternalLink, History, ListFilter, MessageSquare, Pencil, Plus, RotateCcw, Star, Users, X } from 'lucide-react';
+import { Check, ExternalLink, History, ListFilter, MessageSquare, Pencil, RotateCcw, Star, Users, X } from 'lucide-react';
 import { IconButton } from '../components/icon-button.jsx';
 import { Select } from '../components/select.jsx';
 import { Editor, EditorFooter, Field, useSubmit, request, safeUrl, formatDate } from './outreach-controls.jsx';
 import { AudienceTemplates, OutreachMessages, TemplateEditor, PrepareMessageEditor, SentMessageEditor, ResponseEditor, CancelDraftEditor, channelLabel } from './outreach-messages.jsx';
 import { OutreachFeedbackProvider, AnnotatedText } from './outreach-feedback.jsx';
 import { StagedCandidates } from './outreach-candidates.jsx';
-import { OutreachDirectory, OutreachEnrollmentEditor, OutreachAffiliationEditor } from './outreach-entities.jsx';
+import { OutreachDirectory, OutreachAffiliationEditor } from './outreach-entities.jsx';
 import { SegmentAssignmentEditor, SegmentChoices, SegmentDefinitions, SegmentSummary, readSegmentRows, segmentRows } from './outreach-segments.jsx';
 import { outreachStyles } from './outreach-styles.js';
 
@@ -168,7 +168,6 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
         {OUTREACH_TABS.map(([key, label]) => <button key={key} id={`outreach-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`outreach-panel-${key}`} tabIndex={tab === key ? 0 : -1} onKeyDown={event => tabKey(event, key)} onClick={() => setTab(key)}>{label}{key === 'people' && data ? <span className="outreach-tab-count">{pending}</span> : null}</button>)}
       </div>
       <div className="outreach-header-filters" ref={setFilterContainer} />
-      {tab !== 'messages' ? <button type="button" className="graph-button primary" disabled={!data || Boolean(busy)} onClick={() => openEditor(tab === 'audiences' ? { type: 'audience' } : { type: 'enrollment', entityType: tab })}><Plus size={16} />{tab === 'audiences' ? 'New audience' : tab === 'people' ? 'Add person' : 'Add organization'}</button> : null}
     </div>
     {error ? <div className="outreach-error" role="alert"><span>{error}</span><button className="graph-button" type="button" onClick={load} disabled={loading}>Retry</button></div> : null}
     {tab === 'audiences' ? <div id="outreach-panel-audiences" role="tabpanel" aria-labelledby="outreach-tab-audiences" className="outreach-view">
@@ -201,22 +200,20 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
             </div>
             </div>
           </div>, sidecarContainer);
-        })()}</div> : <EmptyState title="Define your first audience" description="Describe the people you want to connect with and what makes them a good fit." action={<button type="button" className="graph-button" onClick={() => openEditor({ type: 'audience' })}><Plus size={16} />New audience</button>} />}
+        })()}</div> : <EmptyState title="No audiences yet" description="Outreach audiences will appear here." />}
       </> : null}
     </div> : tab === 'people' || tab === 'organizations' ? <div id={`outreach-panel-${tab}`} role="tabpanel" aria-labelledby={`outreach-tab-${tab}`} className="outreach-view">
-      {loading && !data ? <LoadingCards /> : data ? <>{Object.keys(activeAudience?.segments || {}).length ? <details className="outreach-segment-filters"><summary>Filter by subsegment{Object.keys(visibleSegmentFilters).length ? ` (${Object.keys(visibleSegmentFilters).length})` : ''}</summary><SegmentChoices label="Subsegment filters" segments={activeAudience.segments} selected={visibleSegmentFilters} onChange={setSegmentFilters} />{Object.keys(visibleSegmentFilters).length ? <button type="button" className="outreach-text-button" onClick={() => setSegmentFilters({})}>Clear subsegment filters</button> : null}</details> : null}<StagedCandidates type={tab} filterContainer={filterContainer} data={data} audienceFilter={audienceFilter} segmentFilters={visibleSegmentFilters} showArchived={showArchived} onUpdated={refreshed} onOpenPage={onOpenPage} onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} /><OutreachDirectory onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} renderProspectActions={renderProspectActions} filterContainer={filterContainer} key={tab} type={tab} data={data} onOpenPage={onOpenPage} busy={Boolean(busy)} audienceFilter={audienceFilter} onAudienceFilterChange={selectAudienceFilter} selectableAudiences={selectableAudiences} segmentFilters={visibleSegmentFilters} renderProspectReview={renderProspectReview} onReviewOrganization={reviewOrganization} onReviewOrganizationCandidate={reviewOrganizationCandidate} showArchived={showArchived} onAddProspect={() => openEditor({ type: 'prospect' })} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /></> : null}
+      {loading && !data ? <LoadingCards /> : data ? <>{Object.keys(activeAudience?.segments || {}).length ? <details className="outreach-segment-filters"><summary>Filter by subsegment{Object.keys(visibleSegmentFilters).length ? ` (${Object.keys(visibleSegmentFilters).length})` : ''}</summary><SegmentChoices label="Subsegment filters" segments={activeAudience.segments} selected={visibleSegmentFilters} onChange={setSegmentFilters} />{Object.keys(visibleSegmentFilters).length ? <button type="button" className="outreach-text-button" onClick={() => setSegmentFilters({})}>Clear subsegment filters</button> : null}</details> : null}<StagedCandidates type={tab} data={data} audienceFilter={audienceFilter} segmentFilters={visibleSegmentFilters} showArchived={showArchived} onUpdated={refreshed} onOpenPage={onOpenPage} onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} /><OutreachDirectory onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} renderProspectActions={renderProspectActions} filterContainer={filterContainer} key={tab} type={tab} data={data} onOpenPage={onOpenPage} busy={Boolean(busy)} audienceFilter={audienceFilter} onAudienceFilterChange={selectAudienceFilter} selectableAudiences={selectableAudiences} segmentFilters={visibleSegmentFilters} renderProspectReview={renderProspectReview} onReviewOrganization={reviewOrganization} onReviewOrganizationCandidate={reviewOrganizationCandidate} showArchived={showArchived} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /></> : null}
     </div> : <div id="outreach-panel-messages" role="tabpanel" aria-labelledby="outreach-tab-messages" className="outreach-view">
       {loading && !data ? <LoadingCards /> : data ? <OutreachMessages onUpdated={refreshed} onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} filterContainer={filterContainer} messages={data.messages || []} audiences={audiences} onOpenPage={onOpenPage} onRecordSent={record => openEditor({ type: 'sent', record })} onReview={record => openEditor({ type: 'response', record })} onCancel={record => openEditor({ type: 'cancel-draft', record })} /> : null}
     </div>}
-    {editor?.type === 'enrollment' ? <OutreachEnrollmentEditor type={editor.entityType} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
     {editor?.type === 'affiliation' ? <OutreachAffiliationEditor person={editor.person} data={data} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'template' ? <TemplateEditor audience={editor.audience} audiences={visibleAudiences} templates={data?.templates || []} record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'prepare' ? <PrepareMessageEditor prospect={editor.record} templates={data?.templates || []} messages={data?.messages || []} onClose={closeEditor} onSaved={next => { saved(next); setTab('messages'); }} onActivity={() => { closeEditor(); setTab('messages'); }} opener={opener} /> : null}
     {editor?.type === 'sent' ? <SentMessageEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'response' ? <ResponseEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'cancel-draft' ? <CancelDraftEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
-    {editor?.type === 'audience' ? <AudienceEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
-    {editor?.type === 'prospect' ? <ProspectEditor audiences={audiences.filter(audienceIsActive)} initialAudience={audienceFilter === 'all' ? '' : audienceFilter} onClose={closeEditor} onSaved={saved} opener={opener} /> : null}
+    {editor?.type === 'audience' && editor.record ? <AudienceEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'segments' ? <SegmentAssignmentEditor collection="prospects" record={editor.record} segments={audiences.find(audience => audience.id === editor.record.audience_id)?.segments || {}} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
     {editor?.type === 'review' ? <ReviewEditor record={editor.record} onClose={closeEditor} onSaved={saved} onReloaded={refreshed} opener={opener} /> : null}
   </section></OutreachFeedbackProvider>;
@@ -224,14 +221,14 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
 
 function AudienceEditor({ record, onClose, onSaved, onReloaded, opener }) {
   const [values, setValues] = useState(() => ({ ...emptyAudience, ...record }));
-  const [revision, setRevision] = useState(record?.revision);
-  const [dimensions, setDimensions] = useState(() => segmentRows(record?.segments));
+  const [revision, setRevision] = useState(record.revision);
+  const [dimensions, setDimensions] = useState(() => segmentRows(record.segments));
   const parsed = readSegmentRows(dimensions);
   const { saving, error, submit, savingRef, conflict, reloadLatest, notice } = useSubmit(onSaved);
   const reload = () => reloadLatest('audiences', record.id, latest => { setValues({ ...emptyAudience, ...latest }); setRevision(latest.revision); setDimensions(segmentRows(latest.segments)); }, onReloaded);
   const change = (key, value) => setValues(current => ({ ...current, [key]: value }));
-  return <Editor title={record ? 'Edit audience' : 'New audience'} description="Define who belongs in this audience and why you want to connect." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
-    <form onSubmit={event => { event.preventDefault(); if (parsed.error) return; const { name, description, inclusion_criteria, exclusion_criteria, relevance, channel, status } = values; submit(record ? '/audiences/update' : '/audiences', { name, description, inclusion_criteria, exclusion_criteria, relevance, channel, status, segments: parsed.segments, ...(record ? { id: record.id, expected_revision: revision } : {}) }); }} className="outreach-editor-form">
+  return <Editor title="Edit audience" description="Define who belongs in this audience and why you want to connect." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
+    <form onSubmit={event => { event.preventDefault(); if (parsed.error) return; const { name, description, inclusion_criteria, exclusion_criteria, relevance, channel, status } = values; submit('/audiences/update', { id: record.id, expected_revision: revision, name, description, inclusion_criteria, exclusion_criteria, relevance, channel, status, segments: parsed.segments }); }} className="outreach-editor-form">
       <Field label="Audience name"><input required maxLength={160} value={values.name} disabled={saving} onChange={event => change('name', event.target.value)} /></Field>
       <Field label="Description"><textarea required rows={2} maxLength={5000} value={values.description} disabled={saving} onChange={event => change('description', event.target.value)} /></Field>
       <Field label="Looking for"><textarea rows={3} maxLength={8000} placeholder="Roles, locations, industries and other qualifying criteria" value={values.inclusion_criteria} disabled={saving} onChange={event => change('inclusion_criteria', event.target.value)} /></Field>
@@ -239,40 +236,7 @@ function AudienceEditor({ record, onClose, onSaved, onReloaded, opener }) {
       <Field label="Reason to connect"><textarea rows={2} maxLength={8000} placeholder="Relevant interests, opportunities or useful knowledge to share" value={values.relevance} disabled={saving} onChange={event => change('relevance', event.target.value)} /></Field>
       <div className="outreach-form-row"><Field label="Status"><Select aria-label="Audience status" value={values.status} disabled={saving} onValueChange={value => change('status', value)} options={AUDIENCE_STATUSES} /></Field><div className="outreach-channel"><span>Default channel</span><strong>LinkedIn</strong></div></div>
       <SegmentDefinitions rows={dimensions} onChange={setDimensions} disabled={saving} />
-      <EditorFooter error={error || parsed.error} saving={saving} disabled={Boolean(parsed.error)} conflict={conflict} onReload={record ? reload : undefined} notice={notice} label={record ? 'Save changes' : 'Create audience'} />
-    </form>
-  </Editor>;
-}
-
-function ProspectEditor({ audiences, initialAudience, onClose, onSaved, opener }) {
-  const [audience, setAudience] = useState(audiences.find(item => item.id === initialAudience)?.id || audiences[0]?.id || '');
-  const [person, setPerson] = useState(null);
-  const [segments, setSegments] = useState({});
-  const [people, setPeople] = useState([]);
-  const [peopleState, setPeopleState] = useState('loading');
-  const [peopleError, setPeopleError] = useState('');
-  const [search, setSearch] = useState('');
-  const [reason, setReason] = useState('');
-  const [source, setSource] = useState('');
-  const { saving, error, submit, savingRef } = useSubmit(onSaved);
-  async function loadPeople() {
-    setPeopleState('loading'); setPeopleError('');
-    try { const next = await request('/people'); setPeople(next.people || []); setPeopleState('ready'); }
-    catch (cause) { setPeopleState('error'); setPeopleError(cause.message); }
-  }
-  useEffect(() => { loadPeople(); }, []);
-  const matches = people.filter(item => `${item.title} ${item.summary || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
-  return <Editor title="Add prospect" description="Choose a person, record why they fit, and save a personal LinkedIn, X or email contact route on their profile." onClose={onClose} saving={saving} savingRef={savingRef} opener={opener}>
-    <form className="outreach-editor-form" onSubmit={event => { event.preventDefault(); if (person) submit('/prospects', { audience_id: audience, page_slug: person.slug, fit_reason: reason, source_url: source, segment_values: segments }); }}>
-      <Field label="Audience"><Select aria-label="Prospect audience" disabled={saving} value={audience} onValueChange={value => { setAudience(value); setSegments({}); }} options={audiences.map(item => ({ value: item.id, label: `${item.name}${item.status === 'paused' ? ' (paused)' : ''}` }))} /></Field>
-      <div className="outreach-field"><span>Person</span>{person ? <div className="outreach-selected-person"><strong>{person.title}</strong><button type="button" className="graph-button" disabled={saving} onClick={() => setPerson(null)}>Change</button></div> : <>
-        <input type="search" aria-label="Search people" placeholder="Search people in your Brain" value={search} disabled={saving} onChange={event => setSearch(event.target.value)} />
-        <div className="outreach-person-results" aria-label="People" aria-busy={peopleState === 'loading'}>{peopleState === 'loading' ? <p className="meta">Loading people…</p> : peopleState === 'error' ? <div role="alert"><p>{peopleError}</p><button className="graph-button" type="button" onClick={loadPeople}>Retry</button></div> : matches.length ? <>{matches.slice(0, 40).map(item => <button type="button" key={item.slug} disabled={saving} onClick={() => setPerson(item)}><strong>{item.title}</strong>{item.summary ? <span>{item.summary}</span> : null}</button>)}{matches.length > 40 ? <p className="meta">Keep typing to narrow {matches.length} people.</p> : null}</> : <p className="meta">{people.length ? 'No matching people.' : 'No people are available yet. Add a person to your Brain first.'}</p>}</div>
-      </>}</div>
-      <SegmentChoices segments={audiences.find(item => item.id === audience)?.segments} selected={segments} onChange={setSegments} disabled={saving} />
-      <Field label="Why they fit"><textarea required rows={3} maxLength={8000} disabled={saving} value={reason} onChange={event => setReason(event.target.value)} /></Field>
-      <Field label="Source link"><input required type="url" maxLength={2000} placeholder="https://" disabled={saving} value={source} onChange={event => setSource(event.target.value)} /></Field>
-      <EditorFooter error={error} saving={saving} disabled={!person || !audience} label="Add to audience" />
+      <EditorFooter error={error || parsed.error} saving={saving} disabled={Boolean(parsed.error)} conflict={conflict} onReload={reload} notice={notice} label="Save changes" />
     </form>
   </Editor>;
 }
@@ -293,5 +257,5 @@ function ReviewEditor({ record, onClose, onSaved, onReloaded, opener }) {
   </Editor>;
 }
 
-function EmptyState({ title, description, action }) { return <div className="outreach-empty"><Users size={24} aria-hidden="true" /><h2>{title}</h2><p>{description}</p>{action}</div>; }
+function EmptyState({ title, description }) { return <div className="outreach-empty"><Users size={24} aria-hidden="true" /><h2>{title}</h2><p>{description}</p></div>; }
 function LoadingCards() { return <div className="outreach-loading" role="status" aria-label="Loading outreach"><div /><div /><div /></div>; }
