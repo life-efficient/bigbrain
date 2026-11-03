@@ -880,7 +880,8 @@ function formatYamlValue(value) {
   }
   if (value && typeof value === 'object') return JSON.stringify(value);
   if (typeof value !== 'string') return JSON.stringify(value);
-  return /[:#\n]|^\s|\s$|^[\[\]{}&*!|>'"%@`-]|^(?:true|false|null|yes|no|on|off|[0-9])$/i.test(value)
+  return /[:#\n]|^\s|\s$|^[\[\]{}&*!|>'"%@`-]|^(?:true|false|null|yes|no|on|off)$/i.test(value)
+    || /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value)
     ? JSON.stringify(value) : value;
 }
 

@@ -33,6 +33,37 @@ const TEST_TIMELINE_PROVENANCE = {
   source_message: 'Page ops test source message',
 };
 
+test('page writes round-trip numeric-looking strings separately from numeric values', async () => {
+  const fixture = await createFixture('bigbrain-page-ops-numeric-strings-');
+  try {
+    const config = await loadConfig({ configPath: fixture.configPath });
+    const metadata = {
+      publisher_post_id: '223117568', fetch_status: '200', decimal_text: '975.07',
+      exponent_text: '1.5e3', negative_text: '-42', zero_text: '0',
+      duration_seconds: 1593, ratio: 0.25, published_date: '2026-11-02',
+    };
+    const created = await createBrainPage({
+      config, pagePath: 'people/numeric-string-roundtrip', title: 'Metadata round trip',
+      compiledTruth: 'A fixture verifying source metadata types.',
+      timelineEntry: 'Created numeric metadata fixture.', timelineProvenance: TEST_TIMELINE_PROVENANCE,
+      frontmatter: metadata,
+    });
+    for (const [key, value] of Object.entries(metadata)) assert.equal(created.frontmatter[key], value, key);
+    const updated = await updateBrainPage({
+      config, pagePath: created.path, frontmatterValues: { publisher_post_id: '222419308', fetch_status: '404', duration_seconds: 975.07 },
+      timelineEntry: 'Updated numeric metadata fixture.', timelineProvenance: TEST_TIMELINE_PROVENANCE,
+    });
+    assert.equal(updated.frontmatter.publisher_post_id, '222419308');
+    assert.equal(updated.frontmatter.fetch_status, '404');
+    assert.equal(updated.frontmatter.duration_seconds, 975.07);
+    assert.equal(updated.frontmatter.ratio, 0.25);
+    assert.equal(updated.frontmatter.exponent_text, '1.5e3');
+    assert.equal(updated.frontmatter.published_date, '2026-11-02');
+  } finally {
+    await fs.rm(fixture.rootDir, { recursive: true, force: true });
+  }
+});
+
 test('page ops create and update brain pages with frontmatter, body, and timeline', async () => {
   const fixture = await createFixture('bigbrain-page-ops-');
   try {
