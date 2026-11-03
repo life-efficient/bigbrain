@@ -67,9 +67,26 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
       person: person ? { slug: person.slug, title: person.title, summary: person.summary || '', contact_channels: contacts.get(person.slug) || [] } : null,
     };
   }).sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
-  const directory = outreachDirectory(pages, entityRecords, prospects, messages, affiliations, contacts);
+  const candidates = await buildCandidatePayload(db, { actor });
+  const memberships = new Map();
+  for (const candidate of candidates) {
+    if (candidate.kind !== 'organizations' || candidate.status !== 'linked') continue;
+    const entries = memberships.get(candidate.page_slug) || [];
+    entries.push({
+      candidate_id: candidate.id,
+      candidate_revision: candidate.revision,
+      audience_id: candidate.audience_id,
+      audience_name: audienceMap.get(candidate.audience_id)?.name || '',
+      segment_values: candidate.segment_values,
+      fit_reason: candidate.fit_reason,
+      source_url: candidate.source_url,
+      location: candidate.location,
+    });
+    memberships.set(candidate.page_slug, entries);
+  }
+  const directory = outreachDirectory(pages, entityRecords, prospects, messages, affiliations, contacts, memberships);
   return {
-    candidates: await buildCandidatePayload(db, { actor }),
+    candidates,
     candidate_schema: OUTREACH_CANDIDATE_SCHEMA,
     overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 6 },
     ...directory,
@@ -282,6 +299,24 @@ async function enrollEntity(tx, owner, slug, now) {
   return save(tx, owner, 'entity', slug, { page_slug: slug, page_type: page.type, ...(isOrganization(page) ? { status: 'pending', review_note: '', reviewed_at: null } : {}), revision: 1 }, now);
 }
 
+// Runs within candidate resolution's owner-scoped transaction.
+export async function enrollQualifiedOutreachOrganization(tx, owner, slug, note, now) {
+  const page = await getPageRecord(tx, slug);
+  if (!isOrganization(page)) throw problem('Choose an existing canonical organization page.', 400);
+  const existing = await get(tx, owner, 'entity', slug);
+  if (existing?.data.status === 'qualified') return response(existing);
+  if (existing?.data.status === 'rejected') throw problem('This organization was previously rejected. Review its existing qualification before linking.', 409);
+  return save(tx, owner, 'entity', slug, {
+    ...existing?.data,
+    page_slug: slug,
+    page_type: page.type,
+    status: 'qualified',
+    review_note: note,
+    reviewed_at: timestamp(now),
+    revision: (existing?.data.revision || 0) + 1,
+  }, now);
+}
+
 // Contact routes are attributed fields, never guessed from names or arbitrary links.
 export function outreachContactChannels(page, prospects = [], messages = []) {
   const found = new Map();
@@ -330,7 +365,7 @@ export function outreachContactChannels(page, prospects = [], messages = []) {
   return [...found.values()].sort((a, b) => ['linkedin', 'x', 'email'].indexOf(a.channel) - ['linkedin', 'x', 'email'].indexOf(b.channel) || a.url.localeCompare(b.url));
 }
 
-function outreachDirectory(pages, entityRecords, prospects, messages, affiliations, contacts) {
+function outreachDirectory(pages, entityRecords, prospects, messages, affiliations, contacts, memberships) {
   const pageMap = new Map(pages.map(page => [page.slug, page]));
   const members = new Map(entityRecords.map(record => [record.data.page_slug, response(record)]));
   // Legacy memberships remain visible without making a read perform migration.
@@ -362,7 +397,7 @@ function outreachDirectory(pages, entityRecords, prospects, messages, affiliatio
     const links = active.filter(link => link.organization_slug === row.page_slug);
     const people = links.map(link => ({ page_slug: link.person_slug, page: brief(link.person_slug), role: link.role, source_url: link.source_url }));
     const personSlugs = new Set(people.map(person => person.page_slug));
-    return { ...row, status: row.status || 'pending', review_note: row.review_note || '', reviewed_at: row.reviewed_at || null, page: brief(row.page_slug), people, people_count: people.length,
+    return { ...row, audience_memberships: memberships.get(row.page_slug) || [], status: row.status || 'pending', review_note: row.review_note || '', reviewed_at: row.reviewed_at || null, page: brief(row.page_slug), people, people_count: people.length,
       prospect_count: prospects.filter(prospect => personSlugs.has(prospect.page_slug)).length,
       message_count: messages.filter(message => personSlugs.has(message.page_slug)).length };
   });

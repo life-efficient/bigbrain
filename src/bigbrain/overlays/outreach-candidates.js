@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getPageRecord, getPagesBySlugs, listPages } from '../db.js';
 import { normalizeCanonicalPageSlug } from '../page-links.js';
 import { getOverlayRecord, listOverlayRecords, upsertOverlayRecord } from '../overlay-store.js';
-import { outreachOwnerKey, outreachContactChannels, outreachMutation } from './outreach.js';
+import { addOutreachProspect, enrollOutreachEntity, enrollQualifiedOutreachOrganization, outreachOwnerKey, outreachContactChannels, outreachMutation } from './outreach.js';
 
 export const OUTREACH_CANDIDATE_SCHEMA = Object.freeze({
   version: 1, storage: 'overlay_records', record_type: 'candidate', owner_scope: 'brain_and_member',
@@ -117,33 +117,62 @@ export async function setOutreachCandidateSegments(db, input, { actor = null, no
   });
 }
 
+// Browser and MCP share the same resolution flow. Organization qualification
+// is atomic with the link, while legacy people enrollment stays retryable.
+export async function resolveAndEnrollOutreachCandidate(db, input, options) {
+  const candidate = await resolveOutreachCandidate(db, input, options);
+  if (candidate.status !== 'linked' || candidate.kind !== 'people') return candidate;
+  await enrollOutreachEntity(db, { page_slug: candidate.page_slug }, options);
+  const audience = await getOverlayRecord(db, key(outreachOwnerKey(options?.actor), candidate.audience_id, 'audience'));
+  if (isActiveOutreachAudience(audience?.data)) {
+    await addOutreachProspect(db, {
+      audience_id: candidate.audience_id,
+      page_slug: candidate.page_slug,
+      fit_reason: candidate.fit_reason,
+      source_url: candidate.source_url,
+      segment_values: candidate.segment_values,
+    }, options);
+  }
+  return candidate;
+}
+
 export async function resolveOutreachCandidate(db, input, { actor = null, now = new Date() } = {}) {
   const owner = outreachOwnerKey(actor), id = identifier(input?.id);
-  if (!['link', 'approve_new', 'reject'].includes(input.decision)) throw fail('Choose link, approve_new or reject.');
-  const note = text(input.resolution_note, 'identity resolution evidence', { required: true });
+  const { decision } = input;
+  if (!['link', 'approve', 'approve_new', 'reject'].includes(decision)) throw fail('Choose approve, link, or reject.');
   const dismissal = text(input.match_dismissal_note, 'match dismissal evidence');
   return outreachMutation(db, owner, async tx => {
     const existing = await getOverlayRecord(tx, key(owner, id));
     if (!existing) throw fail('Candidate not found.', 404);
     if (!Number.isSafeInteger(input.expected_revision) || input.expected_revision < 1) throw fail('The current revision is required.');
     if (existing.data.revision !== input.expected_revision) throw fail('Candidate changed. Refresh before resolving.', 409);
-    const matches = await matchOutreachCandidate(tx, existing.data);
+    const organization = existing.data.kind === 'organizations';
+    if (decision === 'approve' && !organization) throw fail('Use approve_new for a new person.');
+    const audience = await getOverlayRecord(tx, key(owner, existing.data.audience_id, 'audience'));
+    if (decision !== 'reject' && (audience?.data.status === 'archived' || (organization && !isActiveOutreachAudience(audience?.data)))) {
+      throw fail('Resume this audience before approving or linking candidates.', 409);
+    }
+    const note = text(input.resolution_note, 'identity resolution evidence', { required: !organization })
+      || (decision === 'link' ? 'Organization linked and qualified for people research.'
+        : decision === 'reject' ? 'Organization rejected.' : 'Organization approved for people research.');
+    const matches = decision === 'reject' ? [] : await matchOutreachCandidate(tx, existing.data);
     let pageSlug = '', status;
-    if (input.decision === 'link') {
+    if (decision === 'link') {
       try { pageSlug = normalizeCanonicalPageSlug(input.page_slug); } catch { throw fail('Choose a canonical page.'); }
       const page = await getPageRecord(tx, pageSlug);
       if (!canonical(page, existing.data.kind)) throw fail('Choose a canonical page of the candidate type.');
       const conflicting = matches.filter(match => match.reasons.includes('contact') && match.page_slug !== pageSlug);
       if (conflicting.length) throw fail('A personal contact route belongs to a different Brain page. Resolve identity before linking.', 409);
       status = 'linked';
-    } else if (input.decision === 'approve_new') {
+    } else if (decision === 'approve' || decision === 'approve_new') {
       if (matches.some(match => match.reasons.includes('contact'))) throw fail('A matching personal contact route already exists in Brain. Link or resolve that identity instead.', 409);
       if (matches.length && !dismissal) throw fail('Explain why suggested Brain matches are different identities before approving a new page.', 409);
       status = 'approved';
     } else status = 'rejected';
     if (existing.data.status === 'linked' && (status !== 'linked' || existing.data.page_slug !== pageSlug)) throw fail('Linked identity cannot be replaced. Resolve canonical identity separately.', 409);
     if (existing.data.status === status && existing.data.page_slug === pageSlug && existing.data.resolution_note === note && existing.data.match_dismissal_note === dismissal) return response(existing);
-    const event = { decision: input.decision, status, page_slug: pageSlug, resolution_note: note, match_dismissal_note: dismissal, at: new Date(now).toISOString(), match_pages: matches.map(match => match.page_slug) };
+    if (organization && status === 'linked') await enrollQualifiedOutreachOrganization(tx, owner, pageSlug, note, now);
+    const event = { decision, status, page_slug: pageSlug, resolution_note: note, match_dismissal_note: dismissal, at: new Date(now).toISOString(), match_pages: matches.map(match => match.page_slug) };
     return response(await upsertOverlayRecord(tx, { ...key(owner, id), now, data: { ...existing.data, status, page_slug: pageSlug, resolution_note: note, match_dismissal_note: dismissal, revision: existing.data.revision + 1, history: [...existing.data.history, event] } }));
   });
 }

@@ -1,5 +1,4 @@
-import { isActiveOutreachAudience } from './outreach-segments.js';
-import { createOutreachCandidate, resolveOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft } from './outreach-candidates.js';
+import { createOutreachCandidate, resolveAndEnrollOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft } from './outreach-candidates.js';
 import { getOutreachContext } from './outreach-context.js';
 import { getPagesBySlugs, listPages } from '../db.js';
 import {
@@ -26,16 +25,7 @@ const mutations = {
   '/candidates': createOutreachCandidate,
   '/candidates/segments': setOutreachCandidateSegments,
   '/candidates/update-draft': updateOutreachCandidateDraft,
-  '/candidates/resolve': async (db, input, options) => {
-    const candidate = await resolveOutreachCandidate(db, input, options);
-    if (candidate.status !== 'linked') return candidate;
-    await enrollOutreachEntity(db, { page_slug: candidate.page_slug }, options);
-    const current = await buildOutreachPayload({}, db, options);
-    if (candidate.kind === 'people' && isActiveOutreachAudience(current.audiences.find(audience => audience.id === candidate.audience_id))) {
-      await addOutreachProspect(db, { audience_id: candidate.audience_id, page_slug: candidate.page_slug, fit_reason: candidate.fit_reason, source_url: candidate.source_url, segment_values: candidate.segment_values }, options);
-    }
-    return candidate;
-  },
+  '/candidates/resolve': resolveAndEnrollOutreachCandidate,
   '/entities/enroll': enrollOutreachEntity,
   '/entities/review': reviewOutreachEntity,
   '/entities/migrate': migrateOutreachEntities,

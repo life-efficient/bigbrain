@@ -141,3 +141,76 @@ test('Audience dimensions combine disjunctive values and conjunctive dimensions 
   assert.equal(history[0].approved_message, approved.approved_message);
   assert.equal(value(await call('prospects/list', { audience_id: audience.id })).total, 1);
 }));
+
+test('Organization approval queues source evidence, survives a filing interruption and qualifies a linked match once', async () => fixture(async ({ call, rpc }) => {
+  const audience = value(await call('audiences/create', {
+    id: 'family-offices', name: 'Family offices', description: 'Source decision makers',
+    segments: { location: ['Riyadh', 'Dubai'] },
+  }));
+  const input = { kind: 'organizations', audience_id: audience.id, source_url: 'https://example.com/team', fit_reason: 'Direct investment remit' };
+  const pending = value(await call('candidates/create', { ...input, id: 'nova', name: 'Nova Holdings', location: 'Riyadh', segment_values: { location: ['Riyadh'] } }));
+  const matched = value(await call('candidates/create', { ...input, id: 'acme', name: 'Acme' }));
+  const rejected = value(await call('candidates/create', { ...input, name: 'Outside scope' }));
+  assert.equal(value(await call('organizations/ready', { audience_id: audience.id })).total, 0);
+  value(await call('candidates/resolve', { id: rejected.id, expected_revision: rejected.revision, decision: 'reject' }));
+  failure(await call('candidates/resolve', { id: matched.id, expected_revision: matched.revision, decision: 'approve' }), /suggested Brain matches/i);
+  value(await call('candidates/resolve', { id: matched.id, expected_revision: matched.revision, decision: 'link', page_slug: 'organizations/acme' }));
+  const approved = value(await call('candidates/resolve', { id: pending.id, expected_revision: pending.revision, decision: 'approve' }));
+  failure(await call('candidates/resolve', { id: pending.id, expected_revision: pending.revision, decision: 'approve' }), /changed/i);
+  const filters = { audience_id: audience.id, segment_filters: { location: ['Riyadh'] } };
+  let [ready] = value(await call('organizations/ready', filters)).organizations;
+  assert.equal(ready.status, 'qualified');
+  assert.equal(ready.candidate_id, approved.id);
+  assert.equal(ready.candidate_revision, approved.revision);
+  assert.equal(ready.source_url, input.source_url);
+  assert.equal(ready.fit_reason, input.fit_reason);
+  assert.equal(ready.page_slug, null);
+  assert.deepEqual(ready.matches, []);
+  assert.equal(value(await call('organizations/list')).total, 1, 'approval alone creates no page or canonical enrollment');
+  const known = value(await call('organizations/ready', { audience_id: audience.id, page_slug: 'organizations/acme' })).organizations[0];
+  assert.equal(known.status, 'qualified', 'confirming an existing match also approves research');
+
+  for (const slug of ['organizations/nova', 'organizations/nova-duplicate']) {
+    value(await rpc('tools/call', {
+      name: 'create_page',
+      arguments: {
+        path: slug, title: 'Nova Holdings', body: 'Operating company verified by the published team page.',
+        timeline_entry: 'Verified the company identity.', significance: 'minor',
+        commit_message: 'File Nova organization evidence',
+        provenance: { event_id: slug.replace('/', '-'), source_type: 'assistant_chat', source_label: 'Test source', source_message: 'Verify organization identity.' },
+      },
+    }));
+  }
+  [ready] = value(await call('organizations/ready', filters)).organizations;
+  assert.deepEqual(new Set(ready.matches.map(row => row.page_slug)), new Set(['organizations/nova', 'organizations/nova-duplicate']));
+  assert.equal(ready.candidate_revision, approved.revision, 'filing interrupted before linking remains retryable');
+  const linked = value(await call('candidates/resolve', { id: ready.candidate_id, expected_revision: ready.candidate_revision, decision: 'link', page_slug: 'organizations/nova', resolution_note: 'Confirmed by the official source.' }));
+  assert.equal(linked.status, 'linked');
+  const results = value(await call('organizations/ready', filters)).organizations;
+  assert.equal(results.length, 1, 'materialized candidate and canonical row never duplicate research');
+  assert.equal(results[0].page_slug, 'organizations/nova');
+  assert.equal(results[0].candidate_id, pending.id);
+  assert.deepEqual(results[0].segment_values, { location: ['Riyadh'] });
+  const directory = value(await call('organizations/list', { audience_id: audience.id, page_slug: 'organizations/nova' })).organizations[0];
+  assert.equal(directory.audience_memberships[0].candidate_id, pending.id);
+  assert.deepEqual(directory.audience_memberships[0].segment_values, { location: ['Riyadh'] });
+
+  value(await call('organizations/record_discovery', { audience_id: audience.id, page_slug: results[0].page_slug, expected_revision: 0, checked_at: new Date(Date.now() - 1000).toISOString(), notes: 'Checked the current leadership roster.' }));
+  assert.equal(value(await call('organizations/ready', filters)).total, 0);
+  const legacy = value(await call('candidates/create', { ...input, name: 'Legacy approved org' }));
+  value(await call('candidates/resolve', { id: legacy.id, expected_revision: legacy.revision, decision: 'approve_new', resolution_note: 'Approved under the previous workflow.' }));
+  assert.ok(value(await call('organizations/ready', { audience_id: audience.id })).organizations.some(row => row.candidate_id === legacy.id));
+  value(await call('audiences/update', { id: audience.id, expected_revision: audience.revision, status: 'archived' }));
+  assert.equal(value(await call('organizations/ready', { audience_id: audience.id })).total, 0);
+  assert.equal(value(await call('candidates/list', { audience_id: audience.id })).total, 4);
+}));
+
+test('Linking an approved organization does not replace an existing rejection', async () => fixture(async ({ call }) => {
+  const audience = value(await call('audiences/create', { id: 'target', name: 'Targets', description: 'Test targets' }));
+  const organization = value(await call('entities/enroll', { page_slug: 'organizations/acme' }));
+  value(await call('entities/review', { page_slug: organization.page_slug, expected_revision: organization.revision, status: 'rejected', review_note: 'Not a fit.' }));
+  const candidate = value(await call('candidates/create', { audience_id: audience.id, kind: 'organizations', name: 'Acme', fit_reason: 'Potential fit', source_url: 'https://example.com' }));
+  failure(await call('candidates/resolve', { id: candidate.id, expected_revision: candidate.revision, decision: 'link', page_slug: organization.page_slug }), /previously rejected/i);
+  assert.equal(value(await call('organizations/list')).organizations[0].status, 'rejected');
+  assert.equal(value(await call('candidates/list')).candidates[0].status, 'pending');
+}));

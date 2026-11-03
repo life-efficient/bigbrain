@@ -2,7 +2,7 @@ import { isActiveOutreachAudience, matchesOutreachSegments, normalizeOutreachSeg
 import { createHash } from 'node:crypto';
 import { getOverlayRecord, listOverlayRecords, upsertOverlayRecord } from '../overlay-store.js';
 import * as outreach from './outreach.js';
-import { createOutreachCandidate, resolveOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft } from './outreach-candidates.js';
+import { createOutreachCandidate, resolveAndEnrollOutreachCandidate, setOutreachCandidateSegments, updateOutreachCandidateDraft } from './outreach-candidates.js';
 import { getOutreachContext } from './outreach-context.js';
 
 const str = description => ({ type: 'string', description });
@@ -33,12 +33,43 @@ for (const key of ['audiences', 'candidates', 'organizations', 'people', 'prospe
     return paginate(key, filterSegments(p, key, rows, args), args);
   });
 }
-read('organizations/ready', 'Fetch qualified organizations for people research, including supplied audience target companies. Returns existing linked people and outreach context identifiers so the skill can continue incrementally. Does not infer that an organization has been fully researched.', object(segmentListFields), async (config, db, args, options) => {
+read('organizations/ready', 'Fetch approved organization candidates and qualified canonical organizations for people research. A page-less row includes candidate_id, candidate_revision, fit evidence and current matches. Reuse a verified canonical match or file the approved organization through the owning Brain, then link the candidate before recording completed discovery.', object(segmentListFields), async (config, db, args, options) => {
   const p = await outreach.buildOutreachPayload(config, db, options);
   const active = p.audiences.filter(a => isActiveOutreachAudience(a) && (!args.audience_id || a.id === args.audience_id));
+  const activeById = new Map(active.map(audience => [audience.id, audience]));
   const markers = await discoveryMarkers(db, options.actor);
-  const rows = p.organizations.flatMap(org => org.status !== 'qualified' || !org.page ? [] : active.filter(a => audienceMatches(p, 'organizations', org, a.id)).filter(a => !markers.some(marker => marker.page_slug === org.page_slug && marker.audience_id === a.id)).map(a => ({ ...org, audience_id: a.id, audience_name: a.name, discovery_revision: 0 })));
-  return paginate('organizations', filterSegments(p, 'organizations', rows, args), args);
+  const filters = normalizeOutreachSegments(args.segment_filters);
+  const canonical = p.organizations.flatMap(org => {
+    if (org.status !== 'qualified' || !org.page) return [];
+    return active.filter(audience => audienceMatches(p, 'organizations', org, audience.id))
+      .filter(audience => !markers.some(marker => marker.page_slug === org.page_slug && marker.audience_id === audience.id))
+      .map(audience => {
+        const memberships = org.audience_memberships.filter(row => row.audience_id === audience.id);
+        const matchingMembership = memberships.find(row => matchesOutreachSegments(row.segment_values, filters));
+        return { ...org, ...matchingMembership, audience_memberships: memberships, audience_id: audience.id, audience_name: audience.name, discovery_revision: 0 };
+      });
+  });
+  const unfiled = p.candidates.filter(candidate => candidate.kind === 'organizations' && candidate.status === 'approved' && !candidate.page_slug && activeById.has(candidate.audience_id)).map(candidate => ({
+    id: candidate.id,
+    candidate_id: candidate.id,
+    candidate_revision: candidate.revision,
+    name: candidate.name,
+    location: candidate.location,
+    fit_reason: candidate.fit_reason,
+    source_url: candidate.source_url,
+    matches: candidate.matches,
+    segment_values: candidate.segment_values,
+    audience_id: candidate.audience_id,
+    audience_name: activeById.get(candidate.audience_id).name,
+    status: 'qualified',
+    page_slug: null,
+    page: null,
+    people: [],
+    discovery_revision: 0,
+  }));
+  const rows = [...filterSegments(p, 'organizations', canonical, args), ...filterSegments(p, 'candidates', unfiled, args)]
+    .filter(row => (!args.page_slug || row.page_slug === args.page_slug) && (!args.status || row.status === args.status));
+  return paginate('organizations', rows, args);
 });
 write('organizations/record_discovery', 'Record completed people-research scope for a qualified organization and audience. Stores checked_at and evidence notes so organizations/ready can continue incrementally. Do not mark incomplete or blocked research complete; report gaps instead.', object({ page_slug: page, audience_id: id, expected_revision: { type: 'integer', minimum: 0, description: '0 for first completion; exact marker revision for later updates.' }, checked_at: str('Actual ISO research completion timestamp'), notes: str('Completed search scope, sources, people found and remaining gaps') }, ['page_slug', 'audience_id', 'expected_revision', 'checked_at', 'notes']), async (db, args, options) => {
   const ownerKey = outreach.outreachOwnerKey(options.actor);
@@ -92,17 +123,9 @@ const assignmentSchema = object({ id, expected_revision: revision, segment_value
 write('candidates/segments', 'Replace the candidate’s subsegment assignments with configured audience values.', assignmentSchema, setOutreachCandidateSegments);
 write('prospects/segments', 'Replace the prospect’s subsegment assignments with configured audience values.', assignmentSchema, outreach.setOutreachProspectSegments);
 write('candidates/update_draft', 'Save personalized proposed text and channel on an unapproved or approved person candidate before canonical filing. Does not create a page, approve, qualify or send; after filing copy into a canonical message draft and approve exact saved text separately.', object({ id, expected_revision: revision, message: str('Exact proposed personal message'), channel }, ['id', 'expected_revision', 'message', 'channel']), updateOutreachCandidateDraft);
-write('candidates/resolve', 'Resolve candidate identity by linking an existing canonical page, rejecting, or approving new-page filing. Approval does not create a page or send anything. Link enrolls canonical pages and pending people prospects; a partial enrollment failure requires read-back before repair.', object({ id, expected_revision: revision, decision: { type: 'string', enum: ['link', 'approve_new', 'reject'] }, page_slug: page, resolution_note: str('Evidence for the identity decision'), match_dismissal_note: str('Why suggested name matches are different identities') }, ['id', 'expected_revision', 'decision', 'resolution_note']), async (db, args, options) => {
-  const candidate = await resolveOutreachCandidate(db, args, options);
-  if (candidate.status === 'linked') {
-    await outreach.enrollOutreachEntity(db, { page_slug: candidate.page_slug }, options);
-    const p = await outreach.buildOutreachPayload({}, db, options);
-    if (candidate.kind === 'people' && isActiveOutreachAudience(p.audiences.find(a => a.id === candidate.audience_id))) await outreach.addOutreachProspect(db, { audience_id: candidate.audience_id, page_slug: candidate.page_slug, fit_reason: candidate.fit_reason, source_url: candidate.source_url, segment_values: candidate.segment_values }, options);
-  }
-  return candidate;
-});
+write('candidates/resolve', 'Approve or reject an organization candidate with no canonical page required. An approved organization is ready for people research. Resolve any suggested identity match before filing. Link the verified canonical organization to qualify it without a second approval. Person candidates retain their separate identity and prospect review.', object({ id, expected_revision: revision, decision: { type: 'string', enum: ['approve', 'link', 'approve_new', 'reject'] }, page_slug: page, resolution_note: str('Optional for an organization; required identity resolution evidence for a person'), match_dismissal_note: str('Why suggested name matches are different identities') }, ['id', 'expected_revision', 'decision']), resolveAndEnrollOutreachCandidate);
 write('entities/enroll', 'Enroll an existing canonical person or organization page into Outreach; creates no page and no qualification.', object({ page_slug: page }, ['page_slug']), outreach.enrollOutreachEntity);
-write('entities/review', 'Record organization qualification and notes with revision protection. Identity linking is not qualification.', object({ page_slug: page, expected_revision: revision, status, review_note: str('Evidence and review notes') }, ['page_slug', 'expected_revision', 'status']), outreach.reviewOutreachEntity);
+write('entities/review', 'Record an enrolled organization’s qualification and notes with revision protection.', object({ page_slug: page, expected_revision: revision, status, review_note: str('Evidence and review notes') }, ['page_slug', 'expected_revision', 'status']), outreach.reviewOutreachEntity);
 write('affiliations/upsert', 'Record a sourced person/organization affiliation. Preserve evidence and history; company hints alone do not establish affiliation.', object({ person_slug: page, organization_slug: page, role: str('Verified role'), source_url: str('HTTP evidence'), status: { type: 'string', enum: ['active', 'ended'] }, expected_revision: revision }, ['person_slug', 'organization_slug', 'role', 'source_url']), outreach.setOutreachAffiliation);
 write('prospects/add', 'Add an existing person to an audience with fit evidence. Leaves person pending qualification and enrolls the canonical page.', object({ audience_id: id, page_slug: page, fit_reason: str('Sourced fit evidence'), source_url: str('HTTP evidence'), segment_values: outreachSegmentsSchema }, ['audience_id', 'page_slug', 'fit_reason', 'source_url']), outreach.addOutreachProspect);
 write('prospects/review', 'Record person/audience qualification and review notes. Inspect canonical relationship context first.', object({ id, expected_revision: revision, status, review_note: str('Review note') }, ['id', 'expected_revision', 'status']), outreach.reviewOutreachProspect);
@@ -143,7 +166,7 @@ function audienceMatches(payload, key, row, audienceId) {
   if (key === 'audiences') return row.id === audienceId;
   if (row.audience_id) return row.audience_id === audienceId;
   if (key === 'people') return payload.prospects.some(p => p.page_slug === row.page_slug && p.audience_id === audienceId);
-  if (key === 'organizations') return payload.candidates.some(c => c.kind === 'organizations' && c.status === 'linked' && c.page_slug === row.page_slug && c.audience_id === audienceId) || payload.audiences.some(a => a.id === audienceId && a.target_organization_slugs?.includes(row.page_slug)) || row.people?.some(person => payload.prospects.some(p => p.page_slug === person.page_slug && p.audience_id === audienceId));
+  if (key === 'organizations') return row.audience_memberships?.some(membership => membership.audience_id === audienceId) || payload.audiences.some(a => a.id === audienceId && a.target_organization_slugs?.includes(row.page_slug)) || row.people?.some(person => payload.prospects.some(p => p.page_slug === person.page_slug && p.audience_id === audienceId));
   return false;
 }
 function filterSegments(payload, key, rows, args) {
