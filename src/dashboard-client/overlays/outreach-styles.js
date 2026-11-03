@@ -25,6 +25,7 @@ export const outreachStyles = `
 .outreach-entity-compact { position:relative; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 16px; }
 .outreach-entity-compact:hover,.outreach-entity-compact.selected { background:var(--surface); }
 .outreach-entity-compact-copy { min-width:0; display:grid; gap:6px; }
+.outreach-card-summary { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; }
 .outreach-entity-compact-copy p { margin:0; font-size:12px; }
 .outreach-contact-channels { display:flex; flex-wrap:wrap; align-items:center; gap:12px; position:relative; z-index:1; }
 .outreach-contact-channels a { display:inline-flex; align-items:center; gap:4px; color:var(--muted); font-size:12px; text-decoration:none; }
