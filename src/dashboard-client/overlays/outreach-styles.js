@@ -6,6 +6,7 @@ export const outreachStyles = `
 .outreach-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
 .outreach-toolbar h1 { margin:0 6px 0 0; font-size:22px; letter-spacing:-.035em; flex-shrink:0; }
 .outreach-header-filters { flex:1; min-width:0; }
+.outreach-header-filters:has(.outreach-stage-organization) { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 .outreach-header-filters:empty { min-width:0; }
 .outreach-header-filters:has(> *) { min-width:340px; }
 .outreach-header-filters .outreach-filters { flex-wrap:nowrap; gap:6px; }

@@ -100,6 +100,27 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
     finally { busyRef.current = false; setBusy(''); }
   }
 
+  async function reviewOrganizationCandidate(candidate, decision, onMatches) {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(candidate.id); setError('');
+    try {
+      refreshed(await request('/candidates/resolve', { id: candidate.id, expected_revision: candidate.revision, decision }));
+    } catch (cause) {
+      if (cause.status === 409 && decision === 'approve' && onMatches) {
+        try {
+          const next = await request();
+          const latest = next.candidates?.find(item => item.id === candidate.id);
+          if (latest?.status === 'pending' && latest.matches?.length) {
+            refreshed(next);
+            onMatches(latest);
+            return;
+          }
+        } catch { /* Keep the original decision error. */ }
+      }
+      setError(cause.message);
+    } finally { busyRef.current = false; setBusy(''); }
+  }
+
   const audiences = data?.audiences || [];
   const visibleAudiences = audiences.filter(audience => showArchived || audience.status !== 'archived');
   const selectableAudiences = audiences.filter(audience => showArchived || audience.status !== 'archived' || audience.id === audienceFilter);
@@ -183,7 +204,7 @@ export function OutreachPanel({ onOpenPage, onOpenSidecar, sidecarPreview, sidec
         })()}</div> : <EmptyState title="Define your first audience" description="Describe the people you want to connect with and what makes them a good fit." action={<button type="button" className="graph-button" onClick={() => openEditor({ type: 'audience' })}><Plus size={16} />New audience</button>} />}
       </> : null}
     </div> : tab === 'people' || tab === 'organizations' ? <div id={`outreach-panel-${tab}`} role="tabpanel" aria-labelledby={`outreach-tab-${tab}`} className="outreach-view">
-      {loading && !data ? <LoadingCards /> : data ? <>{Object.keys(activeAudience?.segments || {}).length ? <details className="outreach-segment-filters"><summary>Filter by subsegment{Object.keys(visibleSegmentFilters).length ? ` (${Object.keys(visibleSegmentFilters).length})` : ''}</summary><SegmentChoices label="Subsegment filters" segments={activeAudience.segments} selected={visibleSegmentFilters} onChange={setSegmentFilters} />{Object.keys(visibleSegmentFilters).length ? <button type="button" className="outreach-text-button" onClick={() => setSegmentFilters({})}>Clear subsegment filters</button> : null}</details> : null}<StagedCandidates type={tab} data={data} audienceFilter={audienceFilter} segmentFilters={visibleSegmentFilters} showArchived={showArchived} onUpdated={refreshed} onOpenPage={onOpenPage} onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} /><OutreachDirectory onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} renderProspectActions={renderProspectActions} filterContainer={filterContainer} key={tab} type={tab} data={data} onOpenPage={onOpenPage} busy={Boolean(busy)} audienceFilter={audienceFilter} onAudienceFilterChange={selectAudienceFilter} selectableAudiences={selectableAudiences} segmentFilters={visibleSegmentFilters} renderProspectReview={renderProspectReview} onReviewOrganization={reviewOrganization} onAddProspect={() => openEditor({ type: 'prospect' })} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /></> : null}
+      {loading && !data ? <LoadingCards /> : data ? <>{Object.keys(activeAudience?.segments || {}).length ? <details className="outreach-segment-filters"><summary>Filter by subsegment{Object.keys(visibleSegmentFilters).length ? ` (${Object.keys(visibleSegmentFilters).length})` : ''}</summary><SegmentChoices label="Subsegment filters" segments={activeAudience.segments} selected={visibleSegmentFilters} onChange={setSegmentFilters} />{Object.keys(visibleSegmentFilters).length ? <button type="button" className="outreach-text-button" onClick={() => setSegmentFilters({})}>Clear subsegment filters</button> : null}</details> : null}<StagedCandidates type={tab} filterContainer={filterContainer} data={data} audienceFilter={audienceFilter} segmentFilters={visibleSegmentFilters} showArchived={showArchived} onUpdated={refreshed} onOpenPage={onOpenPage} onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} /><OutreachDirectory onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} renderProspectActions={renderProspectActions} filterContainer={filterContainer} key={tab} type={tab} data={data} onOpenPage={onOpenPage} busy={Boolean(busy)} audienceFilter={audienceFilter} onAudienceFilterChange={selectAudienceFilter} selectableAudiences={selectableAudiences} segmentFilters={visibleSegmentFilters} renderProspectReview={renderProspectReview} onReviewOrganization={reviewOrganization} onReviewOrganizationCandidate={reviewOrganizationCandidate} showArchived={showArchived} onAddProspect={() => openEditor({ type: 'prospect' })} onEditAffiliation={person => openEditor({ type: 'affiliation', person })} /></> : null}
     </div> : <div id="outreach-panel-messages" role="tabpanel" aria-labelledby="outreach-tab-messages" className="outreach-view">
       {loading && !data ? <LoadingCards /> : data ? <OutreachMessages onUpdated={refreshed} onOpenSidecar={onOpenSidecar} sidecarPreview={sidecarPreview} sidecarContainer={sidecarContainer} filterContainer={filterContainer} messages={data.messages || []} audiences={audiences} onOpenPage={onOpenPage} onRecordSent={record => openEditor({ type: 'sent', record })} onReview={record => openEditor({ type: 'response', record })} onCancel={record => openEditor({ type: 'cancel-draft', record })} /> : null}
     </div>}

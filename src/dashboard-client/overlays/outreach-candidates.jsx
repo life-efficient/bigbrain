@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, Link, Pencil, Plus, X } from 'lucide-react';
 import { SegmentAssignmentEditor, SegmentChoices, SegmentSummary, matchesSegments } from './outreach-segments.jsx';
 import { Select } from '../components/select.jsx';
-import { Editor, EditorFooter, Field, request, useSubmit } from './outreach-controls.jsx';
+import { Editor, EditorFooter, Field, HeaderFilters, request, useSubmit } from './outreach-controls.jsx';
 
 const candidateStyles = `
 .outreach-staged { display:grid; gap:10px; flex-shrink:0; }
@@ -19,7 +19,8 @@ const candidateStyles = `
 `;
 const statusLabel = value => ({ pending: 'Needs review', approved: 'Approved · awaiting page', rejected: 'Rejected', linked: 'Linked to Brain' }[value] || value);
 
-export function StagedCandidates({ type, data, audienceFilter, segmentFilters, showArchived, onUpdated, onOpenPage, onOpenSidecar, sidecarPreview, sidecarContainer }) {
+export function StagedCandidates({ type, filterContainer, data, audienceFilter, segmentFilters, showArchived, onUpdated, onOpenPage, onOpenSidecar, sidecarPreview, sidecarContainer }) {
+  const isOrganization = type === 'organizations';
   const [creating, setCreating] = useState(false);
   const [segmentEditor, setSegmentEditor] = useState(null);
   const segmentOpener = useRef(null);
@@ -35,16 +36,20 @@ export function StagedCandidates({ type, data, audienceFilter, segmentFilters, s
   const audiences = data?.audiences || [];
   const editableAudiences = audiences.filter(audience => ['active', 'priority'].includes(audience.status));
   const candidateAudience = audiences.find(audience => audience.id === candidate?.audience_id);
+  const organizationApprovalBlocked = isOrganization && !['active', 'priority'].includes(candidateAudience?.status);
+  const exactMatch = isOrganization && candidate?.matches?.some(match => match.reasons?.includes('contact'));
+  const needsMatchConfirmation = isOrganization && candidate?.status === 'approved' && Boolean(candidate.matches?.length) && !exactMatch;
+  const canApprove = candidate?.status === 'pending' || needsMatchConfirmation;
   const candidates = (data?.candidates || []).filter(item => item.kind === type
     && !['linked', 'rejected'].includes(item.status)
     && (audienceFilter === 'all' ? showArchived || audiences.find(audience => audience.id === item.audience_id)?.status !== 'archived' : item.audience_id === audienceFilter)
     && matchesSegments(item.segment_values, segmentFilters));
   useEffect(() => { setNote(''); setDismissal(''); setPageSlug(''); setError(''); if (selectedId) document.querySelector('.sidecar-close-button')?.focus(); }, [selectedId]);
   async function resolve(decision, slug) {
-    if (saving.current || !candidate || !note.trim()) return;
+    if (saving.current || !candidate || (!isOrganization && !note.trim())) return;
     saving.current = true; setBusy(true); setError('');
     try {
-      onUpdated(await request('/candidates/resolve', { id: candidate.id, expected_revision: candidate.revision, decision, resolution_note: note, ...(slug ? { page_slug: slug } : {}), ...(dismissal.trim() ? { match_dismissal_note: dismissal } : {}) }));
+      onUpdated(await request('/candidates/resolve', { id: candidate.id, expected_revision: candidate.revision, decision, ...(note.trim() ? { resolution_note: note } : {}), ...(slug ? { page_slug: slug } : {}), ...(dismissal.trim() ? { match_dismissal_note: dismissal } : {}) }));
     } catch (cause) { setError(cause.message); }
     finally { saving.current = false; setBusy(false); }
   }
@@ -52,9 +57,12 @@ export function StagedCandidates({ type, data, audienceFilter, segmentFilters, s
     opener.current = event.currentTarget;
     onOpenSidecar({ status: 'overlay', kind: 'outreach-candidate', candidateId: candidate.id, title: candidate.name });
   }
-  return <section className="outreach-staged" aria-label="Staged discoveries"><style>{candidateStyles}</style>
-    <div className="outreach-card-heading"><span className="meta">{candidates.length ? `${candidates.length} staged discoveries` : 'Discoveries'}</span><button type="button" className="graph-button" disabled={!editableAudiences.length} onClick={event => { opener.current = event.currentTarget; setCreating(true); }}><Plus size={14} />Stage {type === 'people' ? 'person' : 'organization'}</button></div>
-    {candidates.length ? <div className="outreach-staged-list">{candidates.map(item => <article className="outreach-candidate-card" key={item.id}><div><button type="button" className="outreach-person-link" onClick={event => open(item, event)}>{item.name}</button><p className="meta">{[item.role, item.organization_name, item.location].filter(Boolean).join(' · ')}</p></div><span className="outreach-status">{statusLabel(item.status)}</span></article>)}</div> : null}
+  const stageButton = <button type="button" className={`graph-button${isOrganization ? ' outreach-stage-organization' : ''}`} disabled={!editableAudiences.length} onClick={event => { opener.current = event.currentTarget; setCreating(true); }}><Plus size={14} />Stage {isOrganization ? 'organization' : 'person'}</button>;
+  return <><style>{candidateStyles}</style>
+    {isOrganization ? <HeaderFilters container={filterContainer}>{stageButton}</HeaderFilters> : <section className="outreach-staged" aria-label="Staged discoveries">
+      <div className="outreach-card-heading"><span className="meta">{candidates.length ? `${candidates.length} staged discoveries` : 'Discoveries'}</span>{stageButton}</div>
+      {candidates.length ? <div className="outreach-staged-list">{candidates.map(item => <article className="outreach-candidate-card" key={item.id}><div><button type="button" className="outreach-person-link" onClick={event => open(item, event)}>{item.name}</button><p className="meta">{[item.role, item.organization_name, item.location].filter(Boolean).join(' · ')}</p></div><span className="outreach-status">{statusLabel(item.status)}</span></article>)}</div> : null}
+    </section>}
     {creating ? <CandidateEditor type={type} audiences={editableAudiences} initialAudience={audienceFilter} onClose={() => setCreating(false)} opener={opener} onSaved={next => { onUpdated(next); setCreating(false); }} /> : null}
     {segmentEditor ? <SegmentAssignmentEditor collection="candidates" record={segmentEditor} segments={audiences.find(audience => audience.id === segmentEditor.audience_id)?.segments || {}} onClose={() => setSegmentEditor(null)} onSaved={next => { onUpdated(next); setSegmentEditor(null); }} onReloaded={onUpdated} opener={segmentOpener} /> : null}
     {candidate && sidecarContainer ? createPortal(<div className="outreach-candidate-detail">
@@ -63,20 +71,23 @@ export function StagedCandidates({ type, data, audienceFilter, segmentFilters, s
       <p className="outreach-description">{[candidate.role, candidate.organization_name, candidate.location].filter(Boolean).join(' · ')}</p>
       <p className="outreach-fit">{candidate.fit_reason}</p>{candidate.draft_message ? <section><h3>Proposed message · {candidate.draft_channel}</h3><p className="outreach-exact-message">{candidate.draft_message}</p><p className="meta">Proposed text for review. Identity approval does not approve or send this message.</p></section> : null}
       {candidate.source_url ? <a className="outreach-text-button" href={candidate.source_url} target="_blank" rel="noopener noreferrer">Research source</a> : null}
-      {candidate.contact_channels?.length ? <div className="outreach-contact-channels">{candidate.contact_channels.map(contact => <a key={contact.url || contact.value} href={contact.url || contact.value} target="_blank" rel="noopener noreferrer">{contact.label || contact.channel}</a>)}</div> : <p className="meta">Personal contact route needs research.</p>}
-      <h3>Possible Brain matches</h3>
-      {candidate.matches?.length ? candidate.matches.map(match => <div className="outreach-candidate-match" key={match.page_slug}><button type="button" className="outreach-person-link" onClick={() => onOpenPage?.(match.page_slug)}>{match.title}</button><span className="meta">{match.reasons?.join(' · ')}</span>{match.summary ? <p className="outreach-description">{match.summary}</p> : null}<BrainContext page_slug={match.page_slug} onOpenPage={onOpenPage} /><button type="button" className="graph-button" disabled={busy || !note.trim()} onClick={() => resolve('link', match.page_slug)}><Link size={14} />Link this page</button></div>) : <p className="meta">No suggested match. Review Brain identity and history before approving a new page.</p>}
-      {candidate.status === 'linked' ? <button type="button" className="outreach-person-link" onClick={() => onOpenPage?.(candidate.page_slug)}>Open linked Brain page</button> : <>
-        <Field label="Review evidence and decision"><textarea rows={3} required maxLength={8000} disabled={busy} value={note} onChange={event => setNote(event.target.value)} /></Field>
-        {candidate.matches?.length ? <Field label="Why the suggested matches are different entities"><textarea rows={2} maxLength={8000} disabled={busy} value={dismissal} onChange={event => setDismissal(event.target.value)} /></Field> : null}
-        {candidate.status === 'approved' ? <p className="meta">Approved for canonical filing. Create the sourced Brain page, then link its path here. Approval does not send outreach.</p> : null}
-        <Field label="Existing or newly filed Brain page"><input placeholder={`${type}/page-name`} value={pageSlug} disabled={busy} onChange={event => setPageSlug(event.target.value)} /></Field>
-        <div className="outreach-template-actions"><button type="button" className="graph-button" disabled={busy || !note.trim() || !pageSlug.trim()} onClick={() => resolve('link', pageSlug)}><Link size={14} />Link page</button>
-          {candidate.status === 'pending' ? <><button type="button" className="graph-button" disabled={busy || !note.trim()} onClick={() => resolve('reject')}><X size={14} />Reject</button><button type="button" className="graph-button primary" disabled={busy || !note.trim() || Boolean(candidate.matches?.length && !dismissal.trim())} onClick={() => resolve('approve_new')}><Check size={14} />Approve new entity</button></> : null}</div>
+      {!isOrganization && (candidate.contact_channels?.length ? <div className="outreach-contact-channels">{candidate.contact_channels.map(contact => <a key={contact.url || contact.value} href={contact.url || contact.value} target="_blank" rel="noopener noreferrer">{contact.label || contact.channel}</a>)}</div> : <p className="meta">Personal contact route needs research.</p>)}
+      {!isOrganization || candidate.matches?.length ? <h3>Possible Brain matches</h3> : null}
+      {candidate.matches?.length ? candidate.matches.map(match => <div className="outreach-candidate-match" key={match.page_slug}><button type="button" className="outreach-person-link" onClick={() => onOpenPage?.(match.page_slug)}>{match.title}</button><span className="meta">{match.reasons?.join(' · ')}</span>{match.summary ? <p className="outreach-description">{match.summary}</p> : null}<BrainContext page_slug={match.page_slug} onOpenPage={onOpenPage} />{!isOrganization || ['pending', 'approved'].includes(candidate.status) ? <button type="button" className="graph-button" disabled={busy || organizationApprovalBlocked || (!isOrganization && !note.trim())} onClick={() => resolve('link', match.page_slug)}><Link size={14} />{isOrganization ? 'Approve and link' : 'Link this page'}</button> : null}</div>) : !isOrganization ? <p className="meta">No suggested match. Review Brain identity and history before approving a new page.</p> : null}
+      {candidate.status === 'rejected' && isOrganization ? null : candidate.status === 'linked' ? <button type="button" className="outreach-person-link" onClick={() => onOpenPage?.(candidate.page_slug)}>Open linked Brain page</button> : <>
+        {!isOrganization || candidate.matches?.length ? <Field label={isOrganization ? 'Review note (optional)' : 'Review evidence and decision'}><textarea rows={3} required={!isOrganization} maxLength={8000} disabled={busy} value={note} onChange={event => setNote(event.target.value)} /></Field> : null}
+        {organizationApprovalBlocked ? <p className="meta">Resume this audience to approve or link the organization.</p> : null}
+        {candidate.matches?.length && (!isOrganization || (canApprove && !exactMatch)) ? <Field label="Why the suggested matches are different entities"><textarea rows={2} maxLength={8000} disabled={busy} value={dismissal} onChange={event => setDismissal(event.target.value)} /></Field> : null}
+        {candidate.status === 'approved' ? <p className="meta">{isOrganization ? 'Approved. Link its Brain page when it’s ready.' : 'Approved for canonical filing. Create the sourced Brain page, then link its path here. Approval does not send outreach.'}</p> : null}
+        {!isOrganization || candidate.status === 'approved' ? <Field label="Brain page"><input placeholder={`${type}/page-name`} value={pageSlug} disabled={busy} onChange={event => setPageSlug(event.target.value)} /></Field> : null}
+        <div className="outreach-template-actions">{!isOrganization || candidate.status === 'approved' ? <button type="button" className="graph-button" disabled={busy || organizationApprovalBlocked || (!isOrganization && !note.trim()) || !pageSlug.trim()} onClick={() => resolve('link', pageSlug)}><Link size={14} />Link page</button> : null}
+          {candidate.status === 'pending' ? <button type="button" className="graph-button" disabled={busy || (!isOrganization && !note.trim())} onClick={() => resolve('reject')}><X size={14} />Reject</button> : null}
+          {canApprove && !exactMatch ? <button type="button" className="graph-button primary" disabled={busy || organizationApprovalBlocked || (!isOrganization && !note.trim()) || Boolean(candidate.matches?.length && !dismissal.trim())} onClick={() => resolve(isOrganization ? 'approve' : 'approve_new')}><Check size={14} />{needsMatchConfirmation ? 'Confirm distinct organization' : isOrganization ? 'Approve' : 'Approve new entity'}</button> : null}
+        </div>
       </>}
       {error ? <p className="outreach-inline-error" role="alert">{error}</p> : null}
     </div>, sidecarContainer) : null}
-  </section>;
+  </>;
 }
 
 function CandidateEditor({ type, audiences, initialAudience, onClose, onSaved, opener }) {
