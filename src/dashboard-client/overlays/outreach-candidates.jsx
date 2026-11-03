@@ -8,6 +8,8 @@ const candidateStyles = `
 .outreach-staged { display:grid; gap:10px; flex-shrink:0; }
 .outreach-staged-list { display:grid; gap:8px; max-height:32vh; overflow:auto; }
 .outreach-candidate-card { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+.outreach-candidate-card > div { min-width:0; }
+.outreach-candidate-card > .outreach-status { flex-shrink:0; }
 .outreach-candidate-card p { margin:5px 0 0; }
 .outreach-candidate-detail { display:grid; gap:16px; }
 .outreach-candidate-detail h3,.outreach-context h3 { margin:0; font-size:13px; }
@@ -57,7 +59,14 @@ export function StagedCandidates({ type, data, audienceFilter, segmentFilters, s
   return <><style>{candidateStyles}</style>
     {!isOrganization && candidates.length ? <section className="outreach-staged" aria-label="Staged discoveries">
       <div className="outreach-card-heading"><span className="meta">{candidates.length} staged discoveries</span></div>
-      {candidates.length ? <div className="outreach-staged-list">{candidates.map(item => <article className="outreach-candidate-card" key={item.id}><div><button type="button" className="outreach-person-link" onClick={event => open(item, event)}>{item.name}</button><p className="meta">{[item.role, item.organization_name, item.location].filter(Boolean).join(' · ')}</p></div><span className="outreach-status">{statusLabel(item.status)}</span></article>)}</div> : null}
+      {candidates.length ? <div className="outreach-staged-list">{candidates.map(item => {
+        const identity = [item.role, item.organization_name, item.location].map(value => value?.trim()).filter(Boolean).join(' · ');
+        const summary = identity || item.fit_reason?.replace(/\s+/g, ' ').trim();
+        return <article className="outreach-candidate-card" key={item.id}>
+          <div><button type="button" className="outreach-person-link" onClick={event => open(item, event)}>{item.name}</button>{summary ? <p className="meta outreach-card-summary" title={summary}>{summary}</p> : null}</div>
+          <span className="outreach-status">{statusLabel(item.status)}</span>
+        </article>;
+      })}</div> : null}
     </section> : null}
     {segmentEditor ? <SegmentAssignmentEditor collection="candidates" record={segmentEditor} segments={audiences.find(audience => audience.id === segmentEditor.audience_id)?.segments || {}} onClose={() => setSegmentEditor(null)} onSaved={next => { onUpdated(next); setSegmentEditor(null); }} onReloaded={onUpdated} opener={segmentOpener} /> : null}
     {candidate && sidecarContainer ? createPortal(<div className="outreach-candidate-detail">
