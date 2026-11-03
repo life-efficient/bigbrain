@@ -26,3 +26,6 @@
 - Completed organization/audience research: record_discovery persists exact covered scope and the ready queue excludes that pair. Partial or authentication-blocked research is not marked complete.
 
 - Staged candidate draft accepted as person: link approved canonical identity, copy exact draft_message into messages/update_draft, and leave canonical message approval pending until explicitly accepted. Person approval never silently approves text.
+
+- Approve a discovered organization with no match: it stays in Organizations and enters organizations/ready without a page. A later run that selects it checks for duplicates, creates and reads back the canonical organization, links it as qualified, then researches people.
+- A possible duplicate appears after approval: hold for match review, then reuse a confirmed page or file a distinct organization after resolving the match.
