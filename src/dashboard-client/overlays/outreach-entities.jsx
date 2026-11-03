@@ -46,7 +46,7 @@ export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onE
     return <article className={`outreach-entity outreach-entity-compact${selected ? ' selected' : ''}`} key={`discovery-${candidate.id}`}>
       <div className="outreach-entity-compact-copy">
         <button type="button" className="outreach-entity-open outreach-person-link" aria-expanded={selected} onClick={event => openDiscovery(candidate, event.currentTarget)}>{candidate.name}</button>
-        <CardSummary text={candidate.fit_reason} />
+        <CardSummary text={candidate.summary?.trim() || candidate.fit_reason} />
         <p className="meta">{[audience?.name, candidate.location].filter(Boolean).join(' · ')}</p>
       </div>
       <div className="outreach-entity-compact-review">
@@ -85,7 +85,7 @@ export function OutreachDirectory({ filterContainer, type, data, onOpenPage, onE
     <div className="outreach-section-meta"><span>{total} {isPeople ? 'people' : total === 1 ? 'organization' : 'organizations'}</span></div>
     {total ? <div className="outreach-directory">{discoveries.map(renderDiscovery)}{filtered.map(row => <article className={`outreach-entity outreach-entity-compact${selectedSlug === row.page_slug ? ' selected' : ''}`} key={row.page_slug}>
       <div className="outreach-entity-compact-copy"><button type="button" className="outreach-entity-open outreach-person-link" aria-expanded={selectedSlug === row.page_slug} onClick={event => { opener.current = event.currentTarget; onOpenSidecar({ status: 'overlay', kind: 'outreach-entity', entityType: type, slug: row.page_slug, title: row.page?.title || row.page_slug }); }}>{row.page?.title || row.page_slug}</button>
-      <CardSummary text={row.page?.summary || (!isPeople && row.audience_memberships?.find(membership => membership.fit_reason)?.fit_reason)} />
+      <CardSummary text={row.page?.summary?.trim() || (!isPeople && (row.audience_memberships?.find(membership => membership.summary?.trim())?.summary || row.audience_memberships?.find(membership => membership.fit_reason)?.fit_reason))} />
       {isPeople ? <p className="meta">{row.organization_slugs?.map(slug => { const org = row.organizations?.find(item => item?.slug === slug); const affiliation = data.affiliations?.find(item => item.person_slug === row.page_slug && item.organization_slug === slug && item.status !== 'ended'); return [affiliation?.role, org?.title || slug].filter(Boolean).join(' · '); }).join('; ') || 'No organization linked'}</p> : null}{isPeople ? <ContactChannels channels={row.contact_channels} /> : null}</div>
       <div className="outreach-entity-compact-review">{isPeople ? entries(row).length ? entries(row).map(prospect => <div className="outreach-entity-review-row" key={prospect.id} title={prospect.audience_name}><span className={`outreach-status ${prospect.status}`}>{statusLabel(prospect.status)}</span>{renderProspectActions(prospect)}</div>) : <span className="outreach-status">Not in an audience</span> : organizationReview(row)}</div>
     </article>)}</div> : <div className="outreach-empty">{isPeople ? <Users size={24} /> : <Building2 size={24} />}<h2>{hasRecords ? 'No matches' : `No ${type} yet`}</h2><p>{hasRecords ? 'Try another audience, subsegment, or review status.' : `Discovered ${type} will appear here.`}</p></div>}

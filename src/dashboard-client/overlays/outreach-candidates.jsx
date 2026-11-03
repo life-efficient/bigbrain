@@ -61,7 +61,7 @@ export function StagedCandidates({ type, data, audienceFilter, segmentFilters, s
       <div className="outreach-card-heading"><span className="meta">{candidates.length} staged discoveries</span></div>
       {candidates.length ? <div className="outreach-staged-list">{candidates.map(item => {
         const identity = [item.role, item.organization_name, item.location].map(value => value?.trim()).filter(Boolean).join(' · ');
-        const summary = identity || item.fit_reason?.replace(/\s+/g, ' ').trim();
+        const summary = item.summary?.replace(/\s+/g, ' ').trim() || identity || item.fit_reason?.replace(/\s+/g, ' ').trim();
         return <article className="outreach-candidate-card" key={item.id}>
           <div><button type="button" className="outreach-person-link" onClick={event => open(item, event)}>{item.name}</button>{summary ? <p className="meta outreach-card-summary" title={summary}>{summary}</p> : null}</div>
           <span className="outreach-status">{statusLabel(item.status)}</span>
