@@ -42,3 +42,10 @@ Drafts preserve brain_context and approvals preserve approved_brain_context sepa
 No automation is created by these skills or MCP calls. A recurring caller can invoke the run skill in the same chat, using these durable records to perform incremental work. Follow-up draft creation beyond initial-contact deduplication still needs an advertised supported path; never mutate an old sent message into a new draft.
 
 Legacy process adapted from Dealmaking discovery, profile enrichment, outreach and response skills. Preserve identity/history/evidence checks; discard old Sheets ownership, fixed send quotas, arbitrary geographies, static pitches and implicit sending.
+
+
+## Audience attachment verification
+
+Freeze each batch's exact audience ID, display name and pre-existing candidate IDs. After each mutation, find the affected ID in the relevant audience-filtered list and verify its persisted audience and review state. At completion, follow all `next_cursor` pages and reconcile all batch IDs, not just totals or a sample. Report staged organizations separately from canonical people/prospects: these are different records and may feed different UI counts.
+
+For a visible overlay handoff or an attachment complaint, verify both the Organizations/People audience filter and the Audiences overview. Correct row labels plus correct filtered membership establish attachment; an overview that counts only person prospects can still be misleading. Never approve candidates, create canonical pages, or duplicate existing rows to compensate for a display/count defect. Diagnose the owning layer and keep any UI repair separate from data repair. A genuine wrong or missing audience requires a discovered supported assignment operation, preserved review/identity state, and exact audience-scoped read-back after repair. If no such operation is advertised, surface that limitation rather than guessing one.

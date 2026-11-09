@@ -1,6 +1,6 @@
 ---
 name: bigbrain-outreach-prospect
-description: Research and populate a BigBrain Outreach audience with organizations and people, matching existing Brain records, relationship history and personal contact routes. Use for finding or enrolling prospects. Do not use for message drafting, sending, or response tracking.
+description: Research and populate a BigBrain Outreach audience with organizations and people, matching existing Brain records, relationship history and personal contact routes. Use for finding or enrolling prospects, or checking and repairing their audience attachment. Do not use for message drafting, sending, or response tracking.
 ---
 
 # BigBrain Outreach: Prospect
@@ -11,12 +11,13 @@ Research and populate a BigBrain Outreach audience with organizations and people
 
 - For open discovery, research organizations before their decision makers. If the audience specifies target organizations, skip finding new companies and resolve the named targets first. Preserve narrow location and role criteria; specifying an organization does not automatically approve it.
 - Match existing Brain records before new pages or enrollment. Known people require relationship review, not automatic cold outreach.
+- Completion requires audience-scoped read-back of every affected record ID, not only a successful creation response or an unfiltered list. When the overlay is open or audience attachment is questioned, verify the audience filter and visible labels as well.
 - Research is not qualification approval. New unapproved discoveries must not become canonical pages solely to satisfy the current enrollment API.
 
 ## Workflow
 
 1. Freeze the research scope:
-   - Use `overlays/outreach/audiences/list` to read criteria, status, exclusions, priority/star, `target_organization_slugs` and derived `discovery_mode`. Read existing candidates, organizations, people and messages with their list tools. When targets are present, work only within those named organizations; otherwise discover companies matching the audience. Agree a bounded batch from the request; default to five organizations and up to two relevant people each. Paused audiences remain held.
+   - Use `overlays/outreach/audiences/list` to read criteria, status, exclusions, priority/star, `target_organization_slugs` and derived `discovery_mode`. Read existing candidates, organizations, people and messages with their list tools. When targets are present, work only within those named organizations; otherwise discover companies matching the audience. Record the exact audience ID and display name for each batch, and freeze its existing record IDs so incremental additions can be reconciled. Agree a bounded batch from the request; default to five organizations and up to two relevant people each. Paused audiences remain held.
    - Anti-patterns: invented quotas, weakening geography to fill a batch.
 
 2. Reconcile existing Brain context:
@@ -34,6 +35,14 @@ Research and populate a BigBrain Outreach audience with organizations and people
    - Stage unapproved research with `overlays/outreach/candidates/create`, including audience, evidence, identity, location and personal contact routes. Read live name/alias/channel match suggestions. Inspect `overlays/outreach/context` for each plausible canonical match and follow original sources. A same-name match is a suggestion, not identity proof; exact personal-channel collisions must be resolved, not dismissed to create duplicates.
    - Review new organizations in the Organizations list. Approve once to qualify the organization for people research, or reject it. Resolve possible duplicates by confirming an existing page or documenting why the suggested matches are different. Approval leaves page creation to the people-prospecting step. Hold pending and rejected organizations even when named in the audience.
    - For people, record an evidence note for link, reject or approve_new. After new-person approval, use $bigbrain-page to create the sourced person, save contact channels through the owning Brain, read back and link to the candidate. Use `entities/enroll`, `affiliations/upsert` and `prospects/add` where applicable. Confirm the candidate, page and enrollment separately. Keep person qualification and exact-message approval separate.
+   - Anti-patterns: treating identity linking as qualification, omitting the exact audience ID, creating a canonical page just to make a count increase.
+
+5. Verify audience attachment and the review handoff:
+   - Re-read each affected record through the appropriate list tool filtered by its exact `audience_id`; follow pagination and reconcile saved IDs against the frozen batch. Verify audience, kind, status and expected incremental count. A total from an unfiltered list cannot establish attachment.
+   - When the user opens the overlay, requests a visible result, or reports missing audiences, inspect the current UI and select each affected audience filter. Verify the intended records appear with the correct audience label. Check the Audiences view separately: distinguish staged organization candidates, enrolled organizations and person prospects before interpreting a badge or count.
+   - If saved audience IDs and filtered rows agree but the overview omits staged candidates, report the display/count discrepancy and repair the owning UI when authorized. If records are actually missing or assigned incorrectly, discover a supported audience-assignment operation and repair only those records, then repeat scoped read-back. Do not invent an endpoint or mutate storage directly; report a concrete capability gap when no supported repair exists.
+   - Preserve pending review, identity holds, canonical links and existing approvals during attachment repair. If browser access is unavailable, report that API attachment was verified while visual verification remains incomplete. See [audience verification details](references/runtime.md#audience-attachment-verification).
+   - Anti-patterns: equating a zero people-prospect count with no organization candidates, declaring attachment fixed without a filtered read-back, approving research to change a badge, recreating correctly attached candidates.
 
 ## Runtime and Storage
 
@@ -51,4 +60,4 @@ Research and populate a BigBrain Outreach audience with organizations and people
 
 ## Output
 
-Audience and scope; organizations/people enrolled or held; canonical matches and relationship classification; sourced personal contact routes; fit/location uncertainties; approval and source-access gaps.
+Exact audience name and scope; newly staged organization/person counts separately from enrolled or qualified counts; audience-filtered read-back and any UI/count discrepancy; organizations/people enrolled or held; canonical matches and relationship classification; sourced personal contact routes; fit/location uncertainties; approval and source-access gaps.

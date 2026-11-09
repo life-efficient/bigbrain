@@ -42,3 +42,16 @@ test('Outreach skill runtime references only advertised MCP tools and preserves 
     assert.doesNotMatch(runtime, /no draft.edit endpoint|no personalized text input|not dedicated MCP/);
   }
 });
+
+test('Prospecting distinguishes saved audience attachment from organization and people UI counts', async () => {
+  const base = new URL('../../skills/bigbrain-outreach-prospect/', import.meta.url);
+  const skill = await fs.readFile(new URL('SKILL.md', base), 'utf8');
+  const cases = await fs.readFile(new URL('tests/cases.md', base), 'utf8');
+  assert.match(skill, /filtered by its exact `audience_id`/);
+  assert.match(skill, /follow pagination and reconcile saved IDs/);
+  assert.match(skill, /distinguish staged organization candidates, enrolled organizations and person prospects/);
+  assert.match(skill, /Preserve pending review, identity holds, canonical links and existing approvals/);
+  for (const scenario of ['Correct attachment, misleading overview', 'Actual wrong audience', 'Paginated mixed batch', 'Canonical identity without membership', 'Browser unavailable', 'Duplicate false repair']) {
+    assert.ok(cases.includes(scenario), `Missing audience regression scenario: ${scenario}`);
+  }
+});

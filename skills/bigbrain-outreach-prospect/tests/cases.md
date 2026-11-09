@@ -29,3 +29,14 @@
 
 - Approve a discovered organization with no match: it stays in Organizations and enters organizations/ready without a page. A later run that selects it checks for duplicates, creates and reads back the canonical organization, links it as qualified, then researches people.
 - A possible duplicate appears after approval: hold for match review, then reuse a confirmed page or file a distinct organization after resolving the match.
+
+
+## Audience attachment regression cases
+
+- Positive repair trigger: "These prospects seem unattached to an audience; fix them." Select prospecting for reconciliation, not drafting or sending. Read saved audience IDs and scoped lists before deciding what is broken.
+- Correct attachment, misleading overview: 25 pending organization candidates have audience A, all appear under the Organizations audience-A filter, but the audience card shows zero person prospects. Identify a display/count issue; retain all pending states and do not recreate or approve records.
+- Actual wrong audience: one of 25 intended audience-A candidates is returned only under audience B. Reconcile exact IDs, discover a supported assignment operation, preserve review state and identity holds, then read back under A. If no operation exists, report the capability gap rather than claiming repair.
+- Paginated mixed batch: A has 125 rows across two pages, including 25 newly created IDs; B has another 25. Follow both cursors and verify every expected ID under the correct filter. Do not infer success from an unfiltered total of 150 or the first page.
+- Canonical identity without membership: an organization page exists and is globally enrolled, but its intended audience membership is absent. Page existence is not audience attachment; inspect the canonical organization membership separately from staged candidates and person prospects.
+- Browser unavailable: API records confirm audience A, but the displayed badge cannot be checked. Report verified saved membership and the unverified visual surface separately, without claiming the UI is fixed.
+- Duplicate false repair: a user reports no audience while candidate A is correctly attached but hidden by a review-status filter. Inspect and clear the relevant filter; do not create another candidate or change its review state.

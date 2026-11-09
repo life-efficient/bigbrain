@@ -1,4 +1,4 @@
 interface:
   display_name: "BigBrain Outreach: Prospect"
   short_description: "Find and reconcile audience prospects"
-  default_prompt: "Use $bigbrain-outreach-prospect for the selected Outreach audience. Verify Brain identity, relevant relationship context and exact saved state; report evidence, holds and read-back results."
+  default_prompt: "Use $bigbrain-outreach-prospect for the selected Outreach audience. Verify Brain identity, relevant relationship context, exact audience attachment and saved review state; report evidence, holds and read-back results."
