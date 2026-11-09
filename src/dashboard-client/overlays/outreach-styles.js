@@ -72,6 +72,8 @@ export const outreachStyles = `
 .outreach-audience-summary:hover,.outreach-audience-summary:focus-visible { background:var(--surface); }
 .outreach-audience-copy { display:grid; gap:4px; min-width:0; }
 .outreach-audience-name { font-size:15px; line-height:1.4; font-weight:600; overflow-wrap:anywhere; }
+.outreach-audience-counts { display:flex; flex-wrap:wrap; gap:10px; }
+.outreach-audience-directory-links { display:grid; gap:10px; }
 .outreach-audience-count { flex-shrink:0; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .outreach-audience-details { display:grid; gap:14px; margin:0 18px; padding:16px 0; border-top:1px solid var(--line); }
 .outreach-card-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
