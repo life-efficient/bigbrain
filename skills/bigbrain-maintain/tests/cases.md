@@ -10,6 +10,7 @@ These are scenario reviews, not proof of live autonomous execution.
 | Person has zero incoming links but links out to two meetings | Do not label fully disconnected; inspect evidence before adding any reciprocal link |
 | Unknown field used consistently on several pages and documented by its owning ingestion code | Reconcile precise field semantics/type with schema, preserve data, use owning API and read back |
 | Missing publication date with no publisher evidence | Defer exact missing fact; never invent a date or fill a default |
+| A transcript sidecar omits `raw_file` but its source reference and recorded length match an existing same-basename file | Add the Brain-relative binding, preserve the transcript, read back and sync. Leave note-only sidecars unbound. |
 | Existing encoded-space URL works but health resolves %20 literally | Record parser limitation; do not corrupt valid Markdown |
 | Event executable path no longer exists | Verify installed executable and --version, repair owning launcher, coordinate reload, do not claim backlog completion |
 | User asks only to rewrite one biography | Select bigbrain-page, not maintenance |

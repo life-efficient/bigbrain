@@ -16,7 +16,7 @@ For missing collection `FILING.md`, inspect existing pages, parent rules, and th
 
 For a missing separator or required timeline, insert the smallest valid shape. Preserve the current body. Add a dated milestone only where an actual event date is evidenced; otherwise leave a new timeline empty if valid. Remove an invalid extra meeting-prep heading only while preserving its content in the allowed structure.
 
-Move only unambiguous raw metadata sidecars, alongside their same-basename raw artifact under the owning collection `.raw/`, and update all affected links. Never fabricate a missing raw artifact. Restore from a verified retained original when available.
+Move only unambiguous raw metadata sidecars, alongside their same-basename raw artifact under the owning collection `.raw/`, and update all affected links. Never fabricate a missing raw artifact. Restore from a verified retained original when available. If a sidecar lacks `raw_file`, verify the exact retained artifact against the sidecar’s existing source reference and available integrity metadata. Add the Brain-relative path and read it back before sync. A standalone notes sidecar needs no raw binding.
 
 ## Missing summaries
 
