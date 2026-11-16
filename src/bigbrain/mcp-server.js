@@ -1176,7 +1176,9 @@ async function sampleCanonicalPagesForQualityAudit(config, requestedSampleSize =
   const entries = await listBrainPath({ config, recursive: true, orderBy: 'alphanumeric' });
   const candidates = entries.filter((entry) => {
     const pagePath = String(entry.path || '');
-    return pagePath.endsWith('.md')
+    return pagePath.includes('/')
+      && pagePath.endsWith('.md')
+      && !['filing.md', 'readme.md'].includes(path.posix.basename(pagePath).toLowerCase())
       && !pagePath.includes('/.raw/')
       && !pagePath.startsWith('.bigbrain/')
       && !pagePath.startsWith('system/')

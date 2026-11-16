@@ -37,7 +37,7 @@ Audit the selected Brain and keep repairing verified maintenance issues in bound
    - Continue with the next independently safe batch while verified progress is possible. Do not stop simply because one batch completed. End when no safe candidates remain, a blocking verification fails, or the run's actual resource limit requires a checkpoint. Record remaining candidates and evidence so the next scheduled pass resumes rather than repeats discovery.
    - Anti-patterns: pushing before sync and health, committing unrelated edits, endless retries without progress, treating a checkpoint as completion.
 4. Sample page quality and improve proven rules:
-   - Use `maintenance/sample_page_quality` for up to ten canonical pages, excluding raw sidecars and system taxonomy. Avoid the previous sample when history is available.
+   - Use `maintenance/sample_page_quality` for up to ten canonical pages, excluding raw sidecars and system taxonomy. Exclude collection `FILING.md` and `README.md` from results returned by older runtimes. Avoid the previous sample when history is available.
    - Assess each summary's substantive takeaway, standalone body, useful structure, and unnecessary storage/process narration. Read the entire current briefing. Record path, pass/follow-up, and reason.
    - Apply narrow evidence-backed corrections; defer substantive editorial rewrites. If multiple pages demonstrate the same preventable issue, improve the owning filing/template guidance with a concrete rule and verification, using `$skillify` for skill changes. Do not generalize from one weak page.
    - Anti-patterns: treating editorial judgments as deterministic failures, mass boilerplate, claiming a sample is exhaustive, creating recurring duplicate tasks.
