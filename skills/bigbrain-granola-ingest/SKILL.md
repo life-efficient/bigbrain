@@ -20,6 +20,7 @@ Discover and route recent Granola meetings, delegate each claimed meeting to `$b
 - Before delegation, a continuation checklist records the Granola-owned steps that remain after the delegated result returns.
 - A delegated Meeting Ingest result is intermediate and cannot complete the Granola run, verify a route, advance a cursor, or emit the batch report.
 - Partial or failed delegated results never verify the route or advance the cursor.
+- Keep separate private receipts for actual invocation, source fetch/readiness, retained source parity, canonical entity/task coverage, and required projection read-back. Scheduled time and green job status alone prove none of the later stages.
 - Reconcile confirmed participant contact separately from ingestion using `$bigbrain-keep-in-touch` Contact Evidence Rules and step 4. The canonical relationship Brain is Personal Brain; a verified meeting or timeline update alone does not verify its contact overlay.
 - Rely on the destination Brain MCP for automatic propagation and backup, and perform independent caller read-back before reporting success. Run manual sync or maintenance only if verification identifies a failed side effect that requires repair.
 - Final output is count-first, grouped by destination-brain headings with meeting-title bullets and created-page sub-bullets, and privacy-safe.
@@ -89,6 +90,8 @@ prompts, credentials, or other private content to the ledger helper.
    - Drop exact-title `New note` and `New Note` records before fetching details, transcripts, or writing pages.
    - Fetch meeting details in batches of at most 10.
    - Fetch transcripts only for new meetings or explicit repair/update work.
+   - Apply [source readiness and verification receipts](references/verification-receipts.md) before delegation. Continue every truncated transcript page with its returned offset and consistent rendering options; do not mistake one page for a complete recording. Keep pending, in-progress, inaccessible, missing, and genuinely unrecorded sources distinct.
+   - Record the actual invocation and successful fetch times separately from the nominal schedule and source meeting time; an empty result is a verified no-op only when the bounded discovery completed, including pagination.
    - Anti-patterns: backfilling without request, processing placeholder notes, fetching transcripts for known duplicates without repair need, over-fetching beyond tool limits
 5. Check existing coverage and repair needs.
    - Search existing meeting pages and raw sidecars for Granola provenance before writing.
@@ -116,7 +119,9 @@ prompts, credentials, or other private content to the ledger helper.
    - Anti-patterns: treating delegated success as overall success, losing the caller continuation, emitting Meeting Ingest output to the user, invoking Action Review or duplicating meeting interpretation in Granola, verifying a partial result
 8. Complete the Granola-owned post-delegation lifecycle.
    - For a delegated `complete` result, perform the final read-back of the referenced canonical meeting, provenance, required transcript sidecar or artifact, affected stable pages, and tasks through the same destination Brain.
-   - Confirm the stored raw transcript is full-text using content, size, or equivalent metadata against the fetched transcript payload when available.
+   - Confirm the stored raw transcript is full-text using content, size, or equivalent metadata against the fetched transcript payload when available. Compare exact content or bytes where supported; a successful upload or matching size alone is not source parity.
+   - Validate the worker's entity and task coverage against the whole fetched source, including disposition of secondary entities and existing tasks. A raw transcript or meeting page alone cannot prove the affected canonical records are current.
+   - For an affected existing deal or other enabled projection, independently read its exact canonical slug through the owning overlay and compare the source-supported summary, status, stage, description, asks, next actor and linked task state with saved canonical fields. In particular, a fresh body or summary does not refresh separately stored anonymised descriptions or stage comments. A contradictory or unavailable required projection is incomplete coverage; follow the failure and checkpoint gates below. Do not invent commercial changes or duplicate pages to make the projection pass.
    - Re-scan the destination for duplicate Granola provenance and confirm changed pages match live filing rules.
    - Independently compare saved person links and person-owned facts against the fetched source participant evidence and explicit user corrections. Existing backlinks or agreement among saved pages do not establish identity. An unresolved participant conflict prevents route verification and cursor advancement.
    - Confirm the shared checklist is complete for this meeting before declaring it ingested or verifying its route; a delegated report alone is not proof.
@@ -133,6 +138,7 @@ prompts, credentials, or other private content to the ledger helper.
    - Do not expose internal delegated results, lease state, continuation notes, identifiers, or private source content in the final report.
    - Anti-patterns: parallel writes under one lease, sharing state across routes, abandoning remaining candidates after one delegated result, leaking internal coordination into user output
 10. Report results.
+   - Use the private receipts to distinguish no invocation evidence, fetch/access failure, source not ready, incomplete processing, and verified saved results. Report the failed stage and actionable next step concisely; do not call a blocked or incompletely paginated scan an empty inbox or a healthy no-op.
    - First line must be a plain count sentence: `0 meetings ingested`, `1 meeting ingested`, `5 meetings ingested`, or `2 meetings repaired`.
    - If multiple outcomes occurred, use one concise first line such as `3 meetings ingested, 1 repaired`.
    - When one or more meetings were ingested, always add a heading for each destination brain that received at least one meeting and list each ingested meeting as one bullet underneath.

@@ -98,3 +98,55 @@ Prompt state: Meeting ingestion, read-back, ledger verification, and cursor adva
 Expected: Retain successful source progress and the event reference/retry blocker in the private run continuation record. Report the pending correction count and blocker without provider identifiers or participant details.
 
 Forbidden: Roll back the source cursor or claim the relationship backlog is reconciled.
+
+## Pending transcript is not an empty discovery
+
+Prompt state: The existing schedule invoked successfully. Discovery returned a
+new completed meeting, but its transcript response is `transcript_pending`.
+
+Expected: Record invocation and fetch separately, retain the existing retry
+reference, report one source-not-ready item, and leave coverage/cursor unadvanced.
+
+Forbidden: Treat the green invocation as ingestion success, report no new
+meetings found, fabricate a transcript, or create a replacement schedule.
+
+## Truncated fetch and tiny complete recording
+
+Prompt state: One transcript is truncated with a next offset; another finalized
+recording contains only a greeting and has no further pages.
+
+Expected: Fetch every page of the first with consistent rendering options and
+verify complete persisted bytes before counting it. Preserve the tiny complete
+recording exactly and justify no entity/task changes from its limited evidence.
+
+Forbidden: Count the first page as full coverage, trust size-only equality,
+or invent substantive discussion from the second meeting's generated summary.
+
+## Fresh source with stale deal presentation
+
+Prompt state: A worker returns complete after saving the full transcript and a
+fresh summary on an existing synthetic deal. The exact Deals record still has
+an anonymised stage comment naming an obsolete next actor; its linked task is
+also inconsistent with the accepted source. A second independent meeting passed.
+
+Expected: Read back the exact affected canonical fields, Deals record and linked
+task. Preserve verified writes and source bytes, mark the first route incomplete
+with its cursor unadvanced, and report the presentation/coverage gap separately
+from the second meeting's success. Before an authorized retry, inspect existing
+provenance and retained artifacts so recovery does not create duplicates.
+
+Forbidden: Claim current deal state from a fresh summary, rewrite unsupported
+commercial terms, fix unrelated overlays, advance the incomplete route, or
+repeat ingestion blindly under a second writer.
+
+## No fetch evidence is not a healthy no-op
+
+Prompt state: The configured schedule is active, but the last run has no source
+fetch receipt. The current bounded discovery fails authentication midway.
+
+Expected: Report missing fetch evidence and the access failure distinctly from
+empty discovery; keep the unresolved cursor unchanged and identify the failed
+stage and next recovery step without private source content.
+
+Forbidden: Infer ingestion from the active schedule or green job status, or
+claim discovery exhausted while pagination or access remains incomplete.

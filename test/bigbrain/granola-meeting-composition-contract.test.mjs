@@ -152,3 +152,38 @@ test('forward cases cover post-delegation distraction and failure propagation', 
   assert.match(cases, /then processes the second and third routes/);
   assert.match(cases, /Returning after the first meeting/);
 });
+
+test('Granola separates invocation evidence, readiness and complete retained source', async () => {
+  const granola = await fs.readFile(granolaPath, 'utf8');
+  const receipts = await fs.readFile(new URL('../../skills/bigbrain-granola-ingest/references/verification-receipts.md', import.meta.url), 'utf8');
+  assert.match(granola, /\[source readiness and verification receipts\]\(references\/verification-receipts\.md\)/u);
+  assert.match(receipts, /configured next run is not evidence that an invocation occurred/u);
+  assert.match(receipts, /transcript_pending[\s\S]*not_happened_yet[\s\S]*cursor unadvanced/u);
+  assert.match(receipts, /truncated: true[\s\S]*every `next_offset`[\s\S]*nonprogressing/u);
+  assert.match(receipts, /genuine tiny recording can be complete/u);
+  assert.match(receipts, /size-only metadata cannot establish exact equality/u);
+  assert.match(receipts, /Authentication errors, incomplete\s+pagination and inaccessible sources are blockers/u);
+});
+
+test('Granola requires affected canonical and projection coverage before checkpointing', async () => {
+  const granola = await fs.readFile(granolaPath, 'utf8');
+  const lifecycle = section(granola, '8. Complete the Granola-owned', '9. Continue the batch.');
+  const projection = position(lifecycle, /read its exact canonical slug through the owning overlay/u, 'exact affected projection readback');
+  const verify = position(lifecycle, /bigbrain-granola-ledger verify/u, 'verified coverage checkpoint');
+  assert.ok(projection < verify);
+  assert.match(lifecycle, /whole fetched source, including disposition of secondary entities and existing tasks/u);
+  assert.match(lifecycle, /fresh body or summary does not refresh separately stored anonymised descriptions or stage comments/u);
+  assert.match(lifecycle, /contradictory or unavailable required projection is incomplete coverage/u);
+  assert.match(lifecycle, /Keep overlay-only failure separate from source ingestion/u);
+  const receipts = await fs.readFile(new URL('../../skills/bigbrain-granola-ingest/references/verification-receipts.md', import.meta.url), 'utf8');
+  assert.match(receipts, /Recovery checks existing writes before an authorized retry/u);
+  assert.match(receipts, /API read-back alone cannot prove rendered freshness/u);
+});
+
+test('Granola forward cases distinguish readiness, incomplete fetch and stale deal projection', async () => {
+  const cases = await fs.readFile(casesPath, 'utf8');
+  for (const scenario of ['Pending transcript is not an empty discovery', 'Truncated fetch and tiny complete recording', 'Fresh source with stale deal presentation', 'No fetch evidence is not a healthy no-op']) {
+    assert.ok(cases.includes(`## ${scenario}`), `Missing regression scenario: ${scenario}`);
+  }
+  assert.match(cases, /Before an authorized retry, inspect existing\s+provenance and retained artifacts/u);
+});
