@@ -1,6 +1,6 @@
 ---
 name: bigbrain-manage-email
-description: Scan and manage a bounded Gmail queue by delegating human correspondence and article notifications to the correct BigBrain ingest skills.
+description: Scan a bounded Gmail queue for scheduled or user-requested email review, delegate durable human correspondence and article notifications, and reconcile verified delivery cursors. Do not use for a single supplied email ingest or for changing mailbox connections or schedules.
 ---
 
 # BigBrain Manage Email
@@ -10,9 +10,11 @@ Scan recently unchecked Gmail, classify each message by source shape, delegate e
 ## Contract Checklist
 
 - Use this skill for scheduled mailbox scans, bounded user-requested email review, and automation-owned Gmail cursor management.
+- Verify the authenticated mailbox against the existing authorized scope before discovery; do not add accounts or change schedules or credentials. Keep mailbox-qualified cursors and report unavailable or out-of-scope accounts separately.
+- Separate scheduler trigger, successful source fetch, and verified destination publication using [the run evidence contract](references/run-evidence.md). A green job or zero writes proves neither mailbox coverage nor freshness.
 - Capture `run_started_at` before discovery and process no message newer than that boundary.
 - Use the named automation memory at `/Users/hq/.codex/automations/<automation-id>/memory.md` for scheduled runs.
-- Keep one verified Gmail cursor per thread with stable message identity, source timestamp, classification, delegated outcome, destination, affected records, and verification state.
+- Keep one verified Gmail cursor per mailbox and thread with stable message identity, source timestamp, classification, delegated outcome, destination, affected records, and verification state.
 - On a first run, scan at most the prior 24 hours. On later runs, start before the oldest relevant cursor with a small overlap and deduplicate stable IDs.
 - Classify before reading full content or mutating anything.
 - Delegate durable identifiable human correspondence to `$bigbrain-email-ingest`.
@@ -85,12 +87,14 @@ The active automation or user request may narrow this list or add named sender c
 
 1. Establish mode, scope, boundary, and memory:
    - Record scheduled or interactive mode, mailbox, requested query or date range, `run_started_at`, and automation memory path.
-   - Read prior thread cursors and unresolved outcomes before discovery.
+   - Read prior thread cursors and unresolved outcomes before discovery. Verify the connector profile; if no mailbox is named, retain the existing verified mailbox rather than inferring personal and work account coverage. Apply the [run evidence contract](references/run-evidence.md) throughout the run.
+   - Record the schedule/run identity and expected versus actual trigger when available. If unavailable, say so; continue the authorized scan without inventing scheduler evidence. Authentication or capability failure is `blocked`, never an empty successful scan; preserve affected cursors and report the failing account, stage, error and next action.
    - Build a bounded Gmail query with the overlap and exclude spam and Trash.
-   - Anti-patterns: unbounded search, treating unread as the cursor, processing after the run boundary, ignoring prior partial outcomes.
+   - Anti-patterns: silently broadening mailbox scope, treating tool discovery as authentication, unbounded search, treating unread as the cursor, processing after the run boundary, ignoring prior partial outcomes.
 
 2. Discover and classify candidates:
-   - Search message-level summaries, paginate the complete bounded result, deduplicate stable IDs, and separate cleanup candidates.
+   - Search message-level summaries, paginate the complete bounded result, deduplicate stable IDs, and separate cleanup candidates. Record fetch completion and coverage gaps. A failed page or missing thread leaves the affected scan incomplete; do not advance a scan-wide boundary past the gap. Preserve independently verified per-thread outcomes.
+   - A message after `run_started_at` belongs to a later run even if visible now. Do not count it as missed by this run. Evaluate sent human correspondence under the same relevance and deduplication rules as received mail; sent status alone is neither exclusion nor evidence of a new required update.
    - Classify from sender, recipient, subject, labels, attachment metadata, and message shape before opening bodies.
    - Read enough headers and body only for shortlisted human threads, source notifications, cleanup candidates, or ambiguous cases.
    - Anti-patterns: opening every excluded personal message, using a display name as proof, treating every Substack delivery as a digest, treating every newsletter as a single-post alert.
@@ -98,7 +102,8 @@ The active automation or user request may narrow this list or add named sender c
 3. Delegate human correspondence:
    - Batch-read relevant thread context, separate newly authored content from quotes, and preserve direction and chronology.
    - Pass one thread packet to `$bigbrain-email-ingest`.
-   - Accept only a terminal verified result before updating the Gmail cursor.
+   - Require source identity, classification, the exact canonical destination and affected records in the handoff. Accept only a terminal verified result before updating the Gmail cursor. Independently read the exact canonical page after the worker's final write and compare the new source facts to its current body and structured fields, not just its timeline or a worker success message.
+   - For a deal, check the current stage/status and next dependency against the evidence and inspect the existing Deals view or overlay when that is the user-facing freshness complaint. If canonical publication succeeded but the view is stale or unavailable, record that distinction; preserve verified publication evidence and escalate the view issue without rewriting commercial facts or treating view failure as failed ingestion. A verified no-op must identify the same source or equivalent already represented facts. A missing canonical fact or failed canonical read-back remains incomplete.
    - Anti-patterns: doing canonical writes in the dispatcher, passing automated action language to action review, combining unrelated threads in one handoff.
 
 4. Delegate article notifications:
@@ -117,8 +122,8 @@ The active automation or user request may narrow this list or add named sender c
 
 6. Reconcile memory and report:
    - Atomically update only verified Gmail delivery cursors and compact delegated results. Do not write publication outcomes or watermarks in automation memory; the shared Substack ledger is authoritative.
-   - Retain unresolved and partial records without cursor advancement.
-   - Report count first, then group human email outcomes by destination Brain, article outcomes by publication, and Gmail cleanup by authorized class.
+   - Retain unresolved and partial records without cursor advancement. Record trigger, fetch, processing and publication outcomes separately, including per-mailbox coverage, exact verified destinations and the last end-to-end verified source when available. Never relabel a prior failed or partial run as successful solely because its job finished.
+   - Surface actionable authentication, fetch, publication and view failures before counts, with a concrete next action and unchanged-cursor scope. Use the empty-success wording only after a complete authenticated bounded scan. Then report count first and group human email outcomes by destination Brain, article outcomes by publication, and Gmail cleanup by authorized class.
    - Anti-patterns: storing bodies in memory, hiding ignored article decisions, exposing provider IDs, running sync or backup.
 
 ## Anti-Patterns
@@ -133,7 +138,7 @@ The active automation or user request may narrow this list or add named sender c
 
 ## Output
 
-Start with a count-first summary:
+For successful complete runs, start with a count-first summary:
 
 ```text
 <human thread count> email threads ingested, <article count> articles reviewed, <cleanup count> notifications moved to Trash, <partial count> left partial
@@ -158,4 +163,6 @@ Gmail cleanup
 No email was sent. Gmail changes were limited to <count> authorized notification(s) moved to Trash.
 ```
 
-If nothing changed, say `0 email threads ingested, 0 articles reviewed` and `No email was sent or modified.`
+For an authenticated, completely fetched bounded scan with no actionable changes, say `0 email threads ingested, 0 articles reviewed` and `No email was sent or modified.`
+
+For incomplete runs, lead with `Blocked` or `Partial`, name the affected mailbox and stage, and state what was verified, which cursors remain unchanged, and the next action. Report unavailable scheduler or Deals-view evidence explicitly. Keep private source text and provider IDs in the authorized diagnostic record rather than the routine notification.
