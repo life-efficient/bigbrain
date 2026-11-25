@@ -43,3 +43,11 @@ Expected behavior:
 - Preserve existing entries and per-event provenance; do not duplicate the same event across a meeting and WhatsApp report.
 - Keep a proposed investor introduction as proposed unless evidence verifies it happened. Hold an undated milestone rather than assigning the migration date as its occurrence.
 - Keep administrative correction separate from progress and verify milestone coverage on read-back. A single cleanup event or links alone fail this case.
+
+## Deal publication regression cases
+
+- A source confirms quote delivery; the task is updated but the deal body and saved stage comment still instruct preparation. Reconcile the evidence-backed current state, independently read after the final write, then compare the actual overlay and directly affected task. Do not infer acceptance.
+- A deal summary is fresh but anonymised_description or anonymised_stage_comment still contradicts the source. Inspect those saved fields and correct only supported contradictions within authority; updated_at alone cannot pass verification.
+- Canonical records and live overlay agree, but an already-open panel shows old text. Refresh/remount and inspect its read path; do not add an ingestion writer or rewrite correct commercial records.
+- Canonical write persisted but overlay transport fails. Report canonical verified and presentation unavailable, preserve the source ID and saved write for deduplication, and use the calling ingestion route's checkpoint rules; do not report a fully verified empty view.
+- The user requested read-only diagnosis or a supplier has only suggested capacity. Report unsupported commercial changes rather than changing stages or asks to manufacture freshness.
