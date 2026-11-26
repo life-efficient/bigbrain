@@ -9,6 +9,7 @@ import { startMcpServer } from '../../src/bigbrain/mcp-server.js';
 import { readBrainPage } from '../../src/bigbrain/page-ops.js';
 import { openDatabase } from '../../src/bigbrain/db.js';
 import { upsertMember } from '../../src/bigbrain/members.js';
+import { updateDealDetails } from '../../src/bigbrain/overlays/deals.js';
 import { parseTimeline } from '../../src/bigbrain/timeline.js';
 import { upsertCustomRole } from '../../src/bigbrain/roles.js';
 
@@ -81,7 +82,16 @@ async function fixture(run, { hosted = false } = {}) {
       assert.equal(response.status, 200); return response.json();
     };
     const call = (name, args = {}, token) => rpc('tools/call', { name, arguments: args }, token);
-    const mutate = (name, args = {}, token) => call(name, { ...args, ...metadata() }, token);
+    const mutate = async (name, args = {}, token) => {
+      const meta = metadata();
+      const response = await call(name, { ...args, ...meta }, token);
+      if (!response.error && !response.result?.isError) {
+        const page = await readBrainPage({ config, pagePath: args.page_slug });
+        const event = parseTimeline(page.markdown).entries.find(entry => entry.provenance?.event_id === meta.provenance.event_id);
+        assert.equal(event?.provenance.commit_message, meta.commit_message, 'Every successful overlay mutation retains its commit message');
+      }
+      return response;
+    };
     const read = slug => readBrainPage({ config, pagePath: slug });
     await run({ config, rpc, call, mutate, read });
   } finally { await server?.close(); await fs.rm(root, { recursive: true, force: true }); }
@@ -131,6 +141,7 @@ test('MCP detail and anonymised-ask edits persist, reject stale snapshots, and p
   assert.equal(after.title, values.title);
   const editEvent = parseTimeline(after.markdown).entries.find(entry => entry.provenance?.event_id === editMetadata.provenance.event_id);
   assert.ok(editEvent, 'Supplied MCP event identity must be retained');
+  assert.equal(editEvent.provenance.commit_message, editMetadata.commit_message);
   assert.equal(editEvent.provenance.source_type, 'assistant_chat');
   assert.equal(editEvent.provenance.source_label, 'Deals MCP test');
   assert.match(after.markdown, /# Renamed internal project/);
@@ -238,3 +249,22 @@ test('hosted MCP enforces read-only scopes and deal editor path boundaries on bo
   assert.equal(saved.record.edit_values.summary, 'Authorized scoped edit');
   assert.equal((await read(deal.page_slug)).summary, 'Authorized scoped edit');
 }, { hosted: true }));
+
+
+test('deal detail provenance preserves nested messages and supplies descriptive dashboard defaults', async () => fixture(async ({ config, call, read }) => {
+  const record = content(await call('overlays/deals')).records.find(record => record.page_slug === 'deals/sample');
+  let expected = record.edit_values;
+  for (const supplied of [true, false]) {
+    const values = { ...expected, title: supplied ? 'Nested provenance title' : 'Dashboard title' };
+    const provenance = supplied ? { ...metadata().provenance, commit_message: 'Caller-specific retained message' } : null;
+    await updateDealDetails(config, null, { page_slug: record.page_slug, values, expected_values: expected }, {
+      provenance, commitMessage: supplied ? 'Top-level fallback' : null, indexPage: async () => {}, gitBackupEnabled: false,
+    });
+    const page = await read(record.page_slug);
+    const event = parseTimeline(page.markdown).entries.find(entry => supplied
+      ? entry.provenance?.event_id === provenance.event_id : entry.provenance?.source_type === 'direct_edit');
+    assert.equal(event.provenance.commit_message, supplied ? provenance.commit_message : 'Edited deal details in the Deals overlay.');
+    assert.equal(event.provenance.source_type, supplied ? 'assistant_chat' : 'direct_edit');
+    expected = values;
+  }
+}));

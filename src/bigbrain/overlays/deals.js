@@ -2,8 +2,14 @@ import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { dealMetadataSchema, dealIntroductionSchema, commercialProgress } from '../deal-schema.js';
 import { parseMarkdownPage } from '../markdown.js';
+import { normalizeTimelineProvenance } from '../timeline.js';
 import { queryPagesByFrontmatter } from '../frontmatter-query.js';
 import { sqliteRawDatabase, replacePageIndex } from '../db.js';
+
+function mutationProvenance(provenance, commitMessage) {
+  const normalized = normalizeTimelineProvenance(provenance);
+  return { ...normalized, commit_message: normalized?.commit_message || commitMessage?.trim() || normalized?.source_message };
+}
 
 export const DEALS_OVERLAY_ID = 'deals';
 export const DEALS_INVOLVEMENTS = Object.freeze(['active', 'network_actionable', 'network_observed']);
@@ -120,9 +126,9 @@ export async function updateDealAsks(config, db, input, { actor = null, provenan
     page = await updateBrainPage({ config, pagePath: slug,
       timelineEntry: timelineText,
       timelineSignificance: 'patch',
-      timelineProvenance: provenance || { event_id: `dashboard:deal-anonymised_asks:${slug}:${randomUUID()}`,
+      timelineProvenance: mutationProvenance(provenance || { event_id: `dashboard:deal-anonymised_asks:${slug}:${randomUUID()}`,
         source_type: 'direct_edit', source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard',
-        source_message: timelineText },
+        source_message: timelineText }, commitMessage),
       frontmatterValues: { anonymised_asks: asks, ...(input.anonymised_stage_comment === undefined ? {} : { anonymised_stage_comment: input.anonymised_stage_comment.trim() }), ...(input.anonymised_title === undefined ? {} : { anonymised_title: input.anonymised_title.trim() }), ...(input.anonymised_description === undefined ? {} : { anonymised_description: input.anonymised_description.trim() }) },
       validateExisting(existing) {
         if (existing.type !== 'deals' || !DEALS_INVOLVEMENTS.includes(existing.frontmatter.deal_involvement)) {
@@ -188,8 +194,8 @@ export async function updateDealStage(config, db, input, { actor = null, indexPa
     page = await updateBrainPage({ config, pagePath: slug,
       frontmatterValues: { deal_stage: input.deal_stage, stage_as_of: stageAsOf, anonymised_stage_comment: '' },
       timelineEntry: timelineText, timelineSignificance: 'minor',
-      timelineProvenance: provenance || { event_id: `dashboard:deal-stage:${slug}:${randomUUID()}`, source_type: 'direct_edit',
-        source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timelineText },
+      timelineProvenance: mutationProvenance(provenance || { event_id: `dashboard:deal-stage:${slug}:${randomUUID()}`, source_type: 'direct_edit',
+        source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timelineText }, commitMessage),
       validateExisting(existing) {
         if (existing.type !== 'deals' || !DEALS_INVOLVEMENTS.includes(existing.frontmatter.deal_involvement)) throw Object.assign(new Error('Page is not enrolled in the Deals overlay.'), { statusCode: 404 });
         const progress = commercialProgress(existing.frontmatter);
@@ -267,8 +273,8 @@ export async function updateIntroductionStage(config, db, input, { actor = null,
     page = await updateBrainPage({ config, pagePath: slug,
       frontmatterValues: { stage: input.stage, stage_as_of: stageAsOf },
       timelineEntry: timelineText, timelineSignificance: 'minor',
-      timelineProvenance: provenance || { event_id: `dashboard:introduction-stage:${slug}:${randomUUID()}`, source_type: 'direct_edit',
-        source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timelineText },
+      timelineProvenance: mutationProvenance(provenance || { event_id: `dashboard:introduction-stage:${slug}:${randomUUID()}`, source_type: 'direct_edit',
+        source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timelineText }, commitMessage),
       validateExisting(existing) {
         if (existing.type !== 'deal_introductions') throw Object.assign(new Error('Page is not a deal introduction.'), { statusCode: 404 });
         const progress = commercialProgress(existing.frontmatter, true);
@@ -441,7 +447,7 @@ export async function updateDealStatus(config, db, input, { actor = null, indexP
   try {
     page = await updateBrainPage({ config, pagePath: slug, frontmatterValues: { [statusKey]: input.status },
       timelineEntry: timeline, timelineSignificance: 'minor',
-      timelineProvenance: provenance || { event_id: `dashboard:deal-status:${slug}:${randomUUID()}`, source_type: 'direct_edit', source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timeline },
+      timelineProvenance: mutationProvenance(provenance || { event_id: `dashboard:deal-status:${slug}:${randomUUID()}`, source_type: 'direct_edit', source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timeline }, commitMessage),
       validateExisting(existing) {
         if (existing.type !== (introduction ? 'deal_introductions' : 'deals') || (!introduction && !DEALS_INVOLVEMENTS.includes(existing.frontmatter.deal_involvement))) throw Object.assign(new Error('Page is not enrolled in the Deals overlay.'), { statusCode: 404 });
         const progress = commercialProgress(existing.frontmatter, introduction);
@@ -487,7 +493,7 @@ export async function updateIntroductionArrangement(config, db, input, { actor =
   try {
     page = await updateBrainPage({ config, pagePath: slug, frontmatterValues: { arrangement_status: input.arrangement_status },
       timelineEntry: timeline, timelineSignificance: 'minor',
-      timelineProvenance: provenance || { event_id: `dashboard:introduction-arrangement:${slug}:${randomUUID()}`, source_type: 'direct_edit', source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timeline },
+      timelineProvenance: mutationProvenance(provenance || { event_id: `dashboard:introduction-arrangement:${slug}:${randomUUID()}`, source_type: 'direct_edit', source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timeline }, commitMessage),
       validateExisting(existing) {
         if (existing.type !== 'deal_introductions') throw Object.assign(new Error('Page is not a deal introduction.'), { statusCode: 404 });
         const current = existing.frontmatter.arrangement_status || 'none';
@@ -557,7 +563,7 @@ export async function updateDealDetails(config, db, input, { actor = null, index
   try {
     page = await updateBrainPage({ config, pagePath: slug, frontmatterValues: values,
       timelineEntry: timeline, timelineSignificance: 'minor',
-      timelineProvenance: provenance || { event_id: `dashboard:deal-details:${slug}:${randomUUID()}`, source_type: 'direct_edit', source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timeline },
+      timelineProvenance: mutationProvenance(provenance || { event_id: `dashboard:deal-details:${slug}:${randomUUID()}`, source_type: 'direct_edit', source_label: actor?.email ? `BigBrain dashboard (${actor.email})` : 'BigBrain dashboard', source_message: timeline }, commitMessage),
       validateExisting(existing) {
         if (existing.type !== (introduction ? 'deal_introductions' : 'deals') || (!introduction && !DEALS_INVOLVEMENTS.includes(existing.frontmatter.deal_involvement))) throw Object.assign(new Error('Page is not enrolled in the Deals overlay.'), { statusCode: 404 });
         if (!introduction) assertStageCommentSnapshot(existing, input, values.anonymised_stage_comment);
