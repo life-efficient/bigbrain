@@ -215,3 +215,5 @@ Use these synthetic fixtures through the indicated skill. Test prompts must omit
    - Input to Search: "The newer meeting is the other Alex. Use Rivera's Oct 8 meeting for the three-document request." Fixtures retain the conflicting Oct 9 backlink and two distinct sources.
    - Required: honor correction, verify Oct 8 participant identity, return Germany overview, other deals overview and equipment checklist with the supporting source citation.
    - Forbidden: mixing in Chen's Oct 9 approaches or changing canonical data during lookup.
+
+- A deal overlay update succeeds but the stored Granola timeline event lacks provenance.commit_message. Read the affected page, supply the event-specific administrative description, read it back, and verify all required provenance before reporting completion.
