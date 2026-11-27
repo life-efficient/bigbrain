@@ -25,6 +25,12 @@ import { BIGBRAIN_MCP_RELEASE_VERSION, BIGBRAIN_RELEASE_MANIFEST } from './relea
 import { buildComprehensionPayload, getComprehensionPage, updateComprehensionSetup } from './overlays/comprehension.js';
 
 export async function runCli(argv) {
+  // Help is terminal, including after a mutating command or subcommand.
+  // Handle it before loading user configuration or invoking any handler.
+  if (argv.includes('--help') || argv.includes('-h')) {
+    printHelp();
+    return;
+  }
   await loadUserEnv();
   const { command, args, global } = parseGlobalArgs(argv);
   switch (command) {
