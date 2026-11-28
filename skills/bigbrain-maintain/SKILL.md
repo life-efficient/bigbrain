@@ -38,7 +38,7 @@ Audit the selected Brain and keep repairing verified maintenance issues in bound
    - Anti-patterns: pushing before sync and health, committing unrelated edits, endless retries without progress, treating a checkpoint as completion.
 4. Sample page quality and improve proven rules:
    - Use `maintenance/sample_page_quality` for up to ten canonical pages, excluding raw sidecars and system taxonomy. Exclude collection `FILING.md` and `README.md` from results returned by older runtimes. Avoid the previous sample when history is available.
-   - Assess each summary's substantive takeaway, standalone body, useful structure, and unnecessary storage/process narration. Read the entire current briefing. Record path, pass/follow-up, and reason.
+   - Assess each summary's substantive takeaway, standalone body, useful structure, and unnecessary storage/process narration. Reconcile the entire briefing with the latest substantive timeline evidence before summarizing; defer unresolved conflicts using the repair rules. Record path, pass/follow-up, and reason.
    - Apply narrow evidence-backed corrections; defer substantive editorial rewrites. If multiple pages demonstrate the same preventable issue, improve the owning filing/template guidance with a concrete rule and verification, using `$skillify` for skill changes. Do not generalize from one weak page.
    - Anti-patterns: treating editorial judgments as deterministic failures, mass boilerplate, claiming a sample is exhaustive, creating recurring duplicate tasks.
 5. Finish or checkpoint the recurring pass:

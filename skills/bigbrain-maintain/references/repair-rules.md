@@ -20,7 +20,7 @@ Move only unambiguous raw metadata sidecars, alongside their same-basename raw a
 
 ## Missing summaries
 
-A missing first-class summary is a real finding even if an inline Summary heading exists. Read the whole current briefing and its material uncertainty. Write one substantive, source-grounded sentence only when that evidence establishes a clear takeaway; use an existing adequate inline summary when it accurately reflects current facts. Do not truncate the first paragraph, derive facts from a filename, or mass-generate boilerplate. Process these as individually reviewed editorial repairs within the same bounded batches; defer pages whose subject or current truth cannot be established.
+A missing first-class summary is a real finding even if an inline Summary heading exists. Read the whole current briefing and reconcile it with the latest substantive timeline evidence before writing a summary. Compare event dates and provenance, not just entry order or maintenance timestamps: a newer supported completion can supersede an older held/pending briefing. Preserve exclusions and unfinished follow-up; submission is not delivery, acceptance, or tracking completion. If the conflict cannot be resolved from retained evidence, defer the summary and record the conflicting claims rather than choosing one. Write one substantive, source-grounded sentence only when that reconciliation establishes a clear takeaway; reuse an inline summary only if it remains current. Do not truncate the first paragraph, derive facts from a filename, or mass-generate boilerplate. Process these as individually reviewed editorial repairs within the same bounded batches; defer pages whose subject or current truth cannot be established.
 
 ## Schema repairs
 

@@ -10,6 +10,8 @@ These are scenario reviews, not proof of live autonomous execution.
 | Person has zero incoming links but links out to two meetings | Do not label fully disconnected; inspect evidence before adding any reciprocal link |
 | Unknown field used consistently on several pages and documented by its owning ingestion code | Reconcile precise field semantics/type with schema, preserve data, use owning API and read back |
 | Missing publication date with no publisher evidence | Defer exact missing fact; never invent a date or fill a default |
+| Missing summary: launch briefing says rollout is held; a later dated, attributed timeline entry confirms all 240 eligible records submitted, one market excluded, tracking still pending | Reconcile the full briefing and latest substantive event; summarize submission with the exclusion and pending tracking. Do not repeat the stale hold or imply delivery/acceptance. |
+| Missing summary: briefing says held and a later undated note says complete, with no attributable evidence to resolve scope or timing | Defer the summary, record the conflicting claims and missing evidence; do not pick the last entry or manufacture a compromise. |
 | A transcript sidecar omits `raw_file` but its source reference and recorded length match an existing same-basename file | Add the Brain-relative binding, preserve the transcript, read back and sync. Leave note-only sidecars unbound. |
 | Existing encoded-space URL works but health resolves %20 literally | Record parser limitation; do not corrupt valid Markdown |
 | Event executable path no longer exists | Verify installed executable and --version, repair owning launcher, coordinate reload, do not claim backlog completion |
