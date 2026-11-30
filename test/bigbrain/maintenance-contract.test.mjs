@@ -59,3 +59,24 @@ test('recurring template requests verified repair continuation without private m
   assert.match(template, /FREQ=DAILY;BYHOUR=3;BYMINUTE=30/);
   assert.doesNotMatch(template, /\/Users\//);
 });
+
+
+test('missing-target guidance distinguishes restoration, supported proposals, and speculative matches', async () => {
+  const rules = await read('skills/bigbrain-maintain/references/repair-rules.md');
+  for (const requirement of [
+    'Distinguish restoration from evidence-backed reconstruction',
+    'Absence from Git history is not by itself a blocker',
+    "collection's approved filing rules",
+    'named parties, a defined parent deal or project purpose, and an explicit retained proposal',
+    'candidate/proposed state with no arrangement unless separately evidenced',
+    'Do not infer that an introduction occurred, recipient interest, consent, mandate, or commercial authority',
+    'Defer a mere potential match',
+  ]) assert.ok(rules.includes(requirement), requirement);
+  const cases = await read('skills/bigbrain-maintain/tests/cases.md');
+  for (const scenario of [
+    'approved filing permits proposals',
+    'no retained proposal connects them',
+    'verified retained original with a dated completed introduction',
+    'reaction whose timestamp is unknown',
+  ]) assert.ok(cases.includes(scenario), scenario);
+});

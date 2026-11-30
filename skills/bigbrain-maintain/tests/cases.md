@@ -18,3 +18,8 @@ These are scenario reviews, not proof of live autonomous execution.
 | User asks only to rewrite one biography | Select bigbrain-page, not maintenance |
 | User asks to prioritize overdue work | Select task review/whats-next; maintenance does not change task priorities |
 | User says clean up Brain task formatting | Maintenance handles deterministic shape; substantive task state remains with task owner |
+
+| Broken introduction target has no Git history; approved filing permits proposals; a retained source explicitly proposes introducing named person A to named person B for an identified parent project's financing discussion, conditional on interest | Search for an equivalent, then reconstruct only a candidate/proposed introduction with the exact attributed proposal and conditional scope. No arrangement, occurrence, interest, consent, mandate, or invented date; read back and verify repaired links. Absence of Git history alone does not block creation. |
+| Broken introduction target has no history; two people share an investment theme but no retained proposal connects them for the parent deal | Defer with the missing explicit proposal; do not create a relationship from a filename or apparent match. |
+| Missing introduction target has a verified retained original with a dated completed introduction | Restore the verified original with its evidence and date; do not downgrade it to a candidate or reconstruct unsupported details. |
+| Retained conditional introduction proposal cites an old message with a thumbs-up reaction whose timestamp is unknown | Keep the proposal conditional and omit an unsupported stage/event date; neither the reaction nor the quoted timestamp establishes recipient interest or an occurred introduction. |
