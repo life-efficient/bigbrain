@@ -8,6 +8,27 @@ import { initializeBrainHome, loadConfig } from '../../src/bigbrain/config.js';
 import { runHealthCheck } from '../../src/bigbrain/health.js';
 import { syncBrain } from '../../src/bigbrain/sync.js';
 
+test('sync resolves encoded attachment links and excludes custom external URIs', async () => {
+  const fixture = await createFixture('bigbrain-encoded-links-');
+  try {
+    await writeMarkdown(fixture.brainHome, 'projects/.raw/Diffusing AI Overview.md', '# Overview\n');
+    await writeFile(path.join(fixture.brainHome, 'projects', '.raw', 'Overview File.pdf'), 'pdf');
+    await writeMarkdown(fixture.brainHome, 'people/kaz.md', `# Kaz
+[Overview](../projects/.raw/Diffusing%20AI%20Overview.md)
+[PDF](../projects/.raw/Overview%20File.pdf)
+[Conversation](chatgpt-conversation://conversation-id)
+[Missing](../projects/still-missing.md)
+`);
+    const config = await loadConfig({ configPath: fixture.configPath });
+    await syncBrain({ config, apiKey: null });
+    const report = await runHealthCheck(config);
+    const unresolved = report.findings.filter((finding) => finding.finding_type === 'unresolved_link');
+    assert.deepEqual(unresolved.map((finding) => finding.details.target_slug), ['projects/still-missing']);
+  } finally {
+    await fs.rm(fixture.rootDir, { recursive: true, force: true });
+  }
+});
+
 test('health accepts existing asset links and flags missing asset links', async () => {
   const fixture = await createFixture('bigbrain-asset-links-');
   try {

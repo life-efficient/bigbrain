@@ -232,15 +232,20 @@ function stripMarkdown(value) {
 }
 
 function resolveLinkTarget(target, currentDir) {
-  if (!target || /^(https?:|mailto:|#)/i.test(target)) return null;
-  const withoutAnchor = target.split('#')[0].trim();
+  const trimmed = target?.trim();
+  if (!trimmed || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(trimmed)) return null;
+  const withoutAnchor = trimmed.split('#')[0].trim();
   if (!withoutAnchor) return null;
-  if (looksCanonicalSlug(withoutAnchor)) {
-    const normalized = normalizeSlug(withoutAnchor);
+  // Decode filename spaces and Unicode once, retaining encoded URI delimiters.
+  // A malformed escape must not prevent the rest of a page from being indexed.
+  let decoded = withoutAnchor;
+  try { decoded = decodeURI(withoutAnchor); } catch { /* Keep the literal target. */ }
+  if (looksCanonicalSlug(withoutAnchor.replace(/%[a-f0-9]{2}/gi, 'x'))) {
+    const normalized = normalizeSlug(decoded);
     if (isAssetPath(normalized)) return { kind: 'asset', toSlug: normalized };
     return { kind: 'markdown', toSlug: stripMarkdownExtension(normalized) };
   }
-  const resolved = path.posix.normalize(path.posix.join(currentDir, withoutAnchor));
+  const resolved = path.posix.normalize(path.posix.join(currentDir, decoded));
   const normalized = stripLeadingCurrentDir(resolved);
   if (isAssetPath(normalized)) return { kind: 'asset', toSlug: normalized };
   return { kind: 'markdown', toSlug: stripMarkdownExtension(normalized) };
