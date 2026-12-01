@@ -80,3 +80,22 @@ test('missing-target guidance distinguishes restoration, supported proposals, an
     'reaction whose timestamp is unknown',
   ]) assert.ok(cases.includes(scenario), scenario);
 });
+
+
+test('required collection validators retain failure evidence without inventing repairs', async () => {
+  const skill = await read('skills/bigbrain-maintain/SKILL.md');
+  assert.match(skill, /Inspect current collection filing rules for required maintenance validators/);
+  const rules = await read('skills/bigbrain-maintain/references/repair-rules.md');
+  for (const requirement of [
+    'Preserve full stdout, stderr and exit code',
+    'nonzero exit is a failed check',
+    'Classify exact affected paths and findings',
+    'Never fill an event date from page creation or a maintenance timestamp',
+    'bulk-generate boilerplate sections or tasks',
+    'rerun the affected validator',
+  ]) assert.ok(rules.includes(requirement), requirement);
+  const cases = await read('skills/bigbrain-maintain/tests/cases.md');
+  assert.match(cases, /Runtime health passes but meeting filing rules require/);
+  assert.match(cases, /only a creation timestamp and a proposed call/);
+  assert.match(cases, /missing or whose inspection reveals record mutations/);
+});

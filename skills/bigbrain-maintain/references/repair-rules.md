@@ -14,6 +14,12 @@ For a genuinely disconnected page, search its title, aliases, source IDs, named 
 
 Treat correctly encoded spaces and external URI schemes rejected by the parser as product limitations. Do not distort valid Markdown just to reduce health counts. Keep original missing source IDs available when no canonical source exists.
 
+## Required collection validators
+
+Filing rules may require collection-specific checks beyond runtime health. Inspect the current rules each pass, verify the declared command is a read-only validator, and run it in the required directory using the verified Brain home. Do not run an unfamiliar script that mutates records as a check. Preserve full stdout, stderr and exit code outside the Brain; a missing script, failed invocation or nonzero exit is a failed check, not a pass or an empty result. Deduplicate a validator already run by the coordinating agent only when its full output and exit code belong to this pass and the same content checkpoint.
+
+Classify exact affected paths and findings in the unresolved-work ledger, linking the full report. A large historical backlog does not justify suppressing a failed check. Repair only individually evidenced candidates within the normal batch bound, then rerun the affected validator and retain both results. For meeting findings, establish that the meeting occurred from retained evidence; use its actual source start time or a supported date with missing precision explicitly retained. Never fill an event date from page creation or a maintenance timestamp. Do not fabricate attendance, follow-ups, delivery, or commitments, bulk-generate boilerplate sections or tasks, or reopen completed work merely to clear validation. Unresolved ownership, date or source evidence remains a specific deferred finding.
+
 ## Filing and page shape
 
 For missing collection `FILING.md`, inspect existing pages, parent rules, and the installed collection template. Restore the matching template only when it reflects the established collection. For a legitimate custom collection, write narrowly scoped guidance from actual page usage and existing approved taxonomy; do not invent a new collection or migrate pages solely to silence health.
