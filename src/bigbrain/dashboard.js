@@ -1368,60 +1368,29 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
       .loading-card { min-height: 180px; display: grid; gap: 10px; align-content: center; }
       .fallback-main { padding: 24px; display: grid; place-items: center; background: var(--bg); }
       .fallback-main .loading-card { width: min(620px, calc(100vw - 48px)); }
-      .splash-main { padding: 0; display: grid; place-items: center; background: var(--bg); }
+      .splash-main { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: var(--bg); color: var(--ink); transition: opacity 420ms ease 120ms; }
+      .splash-main.is-leaving { opacity: 0; pointer-events: none; }
       .splash-stage {
-        width: min(520px, calc(100vw - 48px));
-        min-height: 360px;
+        width: min(620px, calc(100vw - 48px));
         display: grid;
-        place-items: center;
-        align-content: center;
-        gap: 22px;
-        padding: 36px;
+        justify-items: center;
+        gap: 18px;
+        padding: 24px;
+        transition: opacity 380ms ease, transform 520ms cubic-bezier(.3,0,.2,1);
       }
-      .splash-mark {
-        position: relative;
-        width: min(260px, 68vw);
-        aspect-ratio: 1.22;
-        display: grid;
-        place-items: center;
-      }
-      .splash-mark::before {
-        content: "";
+      .splash-main.is-leaving .splash-stage { opacity: 0; transform: scale(1.18); }
+      .splash-graph { position: relative; width: min(560px, 100%); aspect-ratio: 560 / 430; margin-bottom: -10px; }
+      .splash-graph canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .splash-icon {
         position: absolute;
-        inset: 12%;
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 999px;
-        transform: rotate(-12deg);
-        animation: splash-orbit 3.8s ease-in-out infinite;
-      }
-      .splash-mark img {
-        position: relative;
-        z-index: 2;
-        width: 74px;
-        height: 74px;
-        border-radius: 18px;
-        box-shadow: 0 18px 44px rgba(0,0,0,0.34);
-      }
-      .splash-graph {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        color: var(--ink);
-        opacity: 0.92;
-      }
-      .splash-graph rect {
-        fill: rgba(255,255,255,0.018);
-        stroke: rgba(255,255,255,0.1);
-      }
-      .splash-graph line {
-        stroke: rgba(255,255,255,0.18);
-        stroke-width: 0.55;
-      }
-      .splash-graph circle {
-        fill: currentColor;
-        transform-origin: center;
-        animation: splash-node 1.8s ease-in-out infinite;
+        left: 50%;
+        top: 50%;
+        width: 14.2857%;
+        aspect-ratio: 1;
+        border-radius: 23.75%;
+        translate: -50% -50%;
+        box-shadow: 0 0 0 1px rgba(255,255,255,0.14), 0 14px 36px rgba(0,0,0,0.4);
+        animation: splash-icon 480ms ease both;
       }
       .splash-copy {
         display: grid;
@@ -1451,6 +1420,10 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
         border-radius: inherit;
         background: rgba(255,255,255,0.86);
         animation: splash-progress 1.5s ease-in-out infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-main, .splash-main * { animation: none !important; transition: none !important; }
+        .splash-progress span { width: 100%; opacity: 0.4; }
       }
       .error-card { max-width: min(820px, 100%); }
       .error-actions { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
@@ -2504,17 +2477,10 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
         from { stroke-dashoffset: 0; }
         to { stroke-dashoffset: -46; }
       }
-      @keyframes splash-node {
-        0%, 100% { opacity: 0.36; transform: scale(0.92); }
-        45% { opacity: 1; transform: scale(1.22); }
-      }
+      @keyframes splash-icon { from { opacity: 0; } to { opacity: 1; } }
       @keyframes splash-progress {
         0% { transform: translateX(-115%); }
         55%, 100% { transform: translateX(255%); }
-      }
-      @keyframes splash-orbit {
-        0%, 100% { transform: rotate(-12deg) scale(1); opacity: 0.52; }
-        50% { transform: rotate(8deg) scale(1.05); opacity: 0.86; }
       }
       @media (max-width: 1100px) {
         .split { grid-template-columns: 1fr; }

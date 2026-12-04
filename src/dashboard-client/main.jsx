@@ -256,6 +256,12 @@ function DashboardApp() {
   }, []);
   const savedGraphPreferences = useMemo(() => loadGraphPreferences(), []);
   const [state, setState] = useState({ status: 'loading', error: null, data: null });
+  const [splashDismissed, setSplashDismissed] = useState(false);
+  useEffect(() => {
+    if (state.status !== 'ready') return undefined;
+    const timer = window.setTimeout(() => setSplashDismissed(true), SPLASH_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [state.status]);
   const view = navigation.view;
   const setView = (nextView) => navigate({ view: nextView });
   const [visualizerId, setVisualizerId] = useState(savedGraphPreferences.visualizerId);
@@ -816,7 +822,10 @@ function DashboardApp() {
 
   if (state.status === 'loading') {
     return (
-      <LoadingSplash />
+      <>
+        <LoadingSplash key="splash" />
+        {null}
+      </>
     );
   }
 
@@ -891,248 +900,251 @@ function DashboardApp() {
   const searchableNodes = Array.isArray(displayGraph?.nodes) ? displayGraph.nodes : [];
 
   return (
-    <OverlaysController
-      brainId={about?.brain_id || 'current'}
-      brainName={about?.brain_name}
-      basePath={dashboardBasePath}
-      activeView={view}
-      onActiveViewChange={setView}
-      onOpenPage={openPageBySlug}
-      onOpenSidecar={openOverlaySidecar}
-      sidecarPreview={preview}
-      sidecarContainer={overlaySidecarContainer}
-      onBeforeToggle={() => {
-        setHealthOpen(false);
-        setSettingsOpen(false);
-      }}
-    >
-      {({ menu, content, menuOpen }) => (
-        <GraphThemeProvider resolvedTheme={resolvedTheme}>
-      <div className={`page-shell theme-${resolvedTheme} view-${view} ${preview ? 'preview-open' : ''} ${sidecarResizing ? 'sidecar-resizing' : ''}`} style={{ '--sidecar-resized-width': preview ? `${sidecarWidth}px` : undefined }} data-theme-mode={themeMode}>
-        <main>
-          <div className="desktop-drag-strip" aria-hidden="true" />
-          <div className="topline">
-            <div className="topline-brand">
-              <div className="history-nav" role="group" aria-label="Browser navigation">
-                <IconButton aria-label="Back" title="Back" disabled={historyPosition.index <= 0} onClick={() => window.history.back()}><ArrowLeft size={16} strokeWidth={2} aria-hidden="true" /></IconButton>
-                <IconButton aria-label="Forward" title="Forward" disabled={historyPosition.index >= historyPosition.end} onClick={() => window.history.forward()}><ArrowRight size={16} strokeWidth={2} aria-hidden="true" /></IconButton>
+    <>
+      {splashDismissed ? null : <LoadingSplash key="splash" leaving />}
+      <OverlaysController
+        brainId={about?.brain_id || 'current'}
+        brainName={about?.brain_name}
+        basePath={dashboardBasePath}
+        activeView={view}
+        onActiveViewChange={setView}
+        onOpenPage={openPageBySlug}
+        onOpenSidecar={openOverlaySidecar}
+        sidecarPreview={preview}
+        sidecarContainer={overlaySidecarContainer}
+        onBeforeToggle={() => {
+          setHealthOpen(false);
+          setSettingsOpen(false);
+        }}
+      >
+        {({ menu, content, menuOpen }) => (
+          <GraphThemeProvider resolvedTheme={resolvedTheme}>
+        <div className={`page-shell theme-${resolvedTheme} view-${view} ${preview ? 'preview-open' : ''} ${sidecarResizing ? 'sidecar-resizing' : ''}`} style={{ '--sidecar-resized-width': preview ? `${sidecarWidth}px` : undefined }} data-theme-mode={themeMode}>
+          <main>
+            <div className="desktop-drag-strip" aria-hidden="true" />
+            <div className="topline">
+              <div className="topline-brand">
+                <div className="history-nav" role="group" aria-label="Browser navigation">
+                  <IconButton aria-label="Back" title="Back" disabled={historyPosition.index <= 0} onClick={() => window.history.back()}><ArrowLeft size={16} strokeWidth={2} aria-hidden="true" /></IconButton>
+                  <IconButton aria-label="Forward" title="Forward" disabled={historyPosition.index >= historyPosition.end} onClick={() => window.history.forward()}><ArrowRight size={16} strokeWidth={2} aria-hidden="true" /></IconButton>
+                </div>
               </div>
-            </div>
-            <div className="view-nav view-nav-header">
-              {views.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`view-chip ${view === item.id ? 'active' : ''}`}
-                  onClick={() => setView(item.id)}
-                >
-                  {item.label}
-                  {typeof item.count === 'number' ? <span className="view-chip-count">{item.count}</span> : null}
-                  <kbd className="view-chip-kbd">{item.shortcut}</kbd>
-                </button>
-              ))}
-              {menu}
-            </div>
-            {!overlayById(view)?.hideGlobalSearch ? <DashboardSearch nodes={searchableNodes} onSelectPage={focusGraphNode} /> : null}
-            <div className="topline-actions">
-              {demoMode ? <span className="demo-mode-badge">Demo mode</span> : null}
-              <div className="settings-menu" ref={settingsMenuRef}>
-                <button
-                  type="button"
-                  className={`settings-button ${settingsOpen ? 'open' : ''}`}
-                  aria-label="Open settings"
-                  aria-expanded={settingsOpen}
-                  onClick={() => {
-                    setHealthOpen(false);
-                    setSettingsOpen((value) => !value);
-                  }}
-                >
-                  <SettingsIcon />
-                </button>
-                {settingsOpen ? (
-                  <div className="settings-dropdown" role="menu">
-                    <div className="settings-dropdown-head">
-                      <strong>Settings</strong>
-                      <span className="meta">Appearance</span>
-                    </div>
-                    <div className="settings-field">
-                      <span className="settings-label">Theme</span>
-                      <ThemeModeToggle themeMode={themeMode} onChange={setThemeMode} />
-                    </div>
-                    <div className="settings-field">
-                      <span className="settings-label">Demo mode</span>
-                      <button
-                        type="button"
-                        className={`settings-link settings-demo-toggle ${demoMode ? 'selected' : ''}`}
-                        role="switch"
-                        aria-label="Demo mode"
-                        aria-checked={demoMode}
-                        onClick={() => handleDemoModeChange(!demoMode)}
-                      >
-                        <span>Safe example data <kbd className="settings-shortcut">Shift+D</kbd></span>
-                        <strong>{demoMode ? 'On' : 'Off'}</strong>
+              <div className="view-nav view-nav-header">
+                {views.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`view-chip ${view === item.id ? 'active' : ''}`}
+                    onClick={() => setView(item.id)}
+                  >
+                    {item.label}
+                    {typeof item.count === 'number' ? <span className="view-chip-count">{item.count}</span> : null}
+                    <kbd className="view-chip-kbd">{item.shortcut}</kbd>
+                  </button>
+                ))}
+                {menu}
+              </div>
+              {!overlayById(view)?.hideGlobalSearch ? <DashboardSearch nodes={searchableNodes} onSelectPage={focusGraphNode} /> : null}
+              <div className="topline-actions">
+                {demoMode ? <span className="demo-mode-badge">Demo mode</span> : null}
+                <div className="settings-menu" ref={settingsMenuRef}>
+                  <button
+                    type="button"
+                    className={`settings-button ${settingsOpen ? 'open' : ''}`}
+                    aria-label="Open settings"
+                    aria-expanded={settingsOpen}
+                    onClick={() => {
+                      setHealthOpen(false);
+                      setSettingsOpen((value) => !value);
+                    }}
+                  >
+                    <SettingsIcon />
+                  </button>
+                  {settingsOpen ? (
+                    <div className="settings-dropdown" role="menu">
+                      <div className="settings-dropdown-head">
+                        <strong>Settings</strong>
+                        <span className="meta">Appearance</span>
+                      </div>
+                      <div className="settings-field">
+                        <span className="settings-label">Theme</span>
+                        <ThemeModeToggle themeMode={themeMode} onChange={setThemeMode} />
+                      </div>
+                      <div className="settings-field">
+                        <span className="settings-label">Demo mode</span>
+                        <button
+                          type="button"
+                          className={`settings-link settings-demo-toggle ${demoMode ? 'selected' : ''}`}
+                          role="switch"
+                          aria-label="Demo mode"
+                          aria-checked={demoMode}
+                          onClick={() => handleDemoModeChange(!demoMode)}
+                        >
+                          <span>Safe example data <kbd className="settings-shortcut">Shift+D</kbd></span>
+                          <strong>{demoMode ? 'On' : 'Off'}</strong>
+                        </button>
+                      </div>
+                      <button type="button" className="settings-link" role="menuitem" onClick={openAnalytics}>
+                        <span>Analytics</span>
+                        <span className="meta">MCP activity →</span>
                       </button>
                     </div>
-                    <button type="button" className="settings-link" role="menuitem" onClick={openAnalytics}>
-                      <span>Analytics</span>
-                      <span className="meta">MCP activity →</span>
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-              <div className="health-menu" ref={healthMenuRef}>
-                <button
-                  type="button"
-                  className={`health-button severity-${healthSeverity} ${healthFindingCount ? 'has-findings' : ''} ${healthOpen ? 'open' : ''}`}
-                  aria-label={healthFindingCount ? `${healthFindingCount} health findings` : 'No health findings'}
-                  aria-expanded={healthOpen}
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    setHealthOpen((value) => !value);
-                  }}
-                >
-                  <span className="health-icon" aria-hidden="true">{healthSeverity === 'high' ? '●' : '◌'}</span>
-                  {healthFindingCount ? <span className="health-badge">{healthFindingCount}</span> : null}
-                </button>
-                {healthOpen ? (
-                  <div className="health-dropdown" role="menu">
-                    <div className="health-dropdown-head">
-                      <strong>Health</strong>
-                      <span className="meta">
-                        {healthFindingCount ? `${healthFindingCount} item${healthFindingCount === 1 ? '' : 's'} to review` : 'All clear'}
-                      </span>
+                  ) : null}
+                </div>
+                <div className="health-menu" ref={healthMenuRef}>
+                  <button
+                    type="button"
+                    className={`health-button severity-${healthSeverity} ${healthFindingCount ? 'has-findings' : ''} ${healthOpen ? 'open' : ''}`}
+                    aria-label={healthFindingCount ? `${healthFindingCount} health findings` : 'No health findings'}
+                    aria-expanded={healthOpen}
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setHealthOpen((value) => !value);
+                    }}
+                  >
+                    <span className="health-icon" aria-hidden="true">{healthSeverity === 'high' ? '●' : '◌'}</span>
+                    {healthFindingCount ? <span className="health-badge">{healthFindingCount}</span> : null}
+                  </button>
+                  {healthOpen ? (
+                    <div className="health-dropdown" role="menu">
+                      <div className="health-dropdown-head">
+                        <strong>Health</strong>
+                        <span className="meta">
+                          {healthFindingCount ? `${healthFindingCount} item${healthFindingCount === 1 ? '' : 's'} to review` : 'All clear'}
+                        </span>
+                      </div>
+                      {healthFindings.length ? (
+                        <div className="health-dropdown-list">
+                          {healthFindings.map((item, index) => (
+                            <div key={`${item.page_slug || item.finding_type}:${index}`} className={`health-dropdown-item ${item.severity}`}>
+                              <div className="health-dropdown-copy">{formatHealthMessage(item)}</div>
+                              <div className="meta">{formatHealthMeta(item)}</div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="empty-copy">No current health warnings.</div>
+                      )}
                     </div>
-                    {healthFindings.length ? (
-                      <div className="health-dropdown-list">
-                        {healthFindings.map((item, index) => (
-                          <div key={`${item.page_slug || item.finding_type}:${index}`} className={`health-dropdown-item ${item.severity}`}>
-                            <div className="health-dropdown-copy">{formatHealthMessage(item)}</div>
-                            <div className="meta">{formatHealthMeta(item)}</div>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            <div className={`view-stage ${view === 'graph' || view === 'explorer' || view === 'recents' ? 'view-stage-graph' : 'view-stage-list'}`}>
+              {view === 'tasks' ? (
+                <div className="list-page-card standalone-list-region">
+                  <AssigneeFilter members={members} value={assigneeFilter} onChange={handleAssigneeFilterChange} disabled={assigneeLoading} />
+                  <div className="task-section">
+                    {assigneeLoading ? <ListLoadingState label="Loading tasks" /> : displayTaskSections.map((section) => (
+                      <div key={section.heading} className="task-group">
+                        <h3>{section.heading}</h3>
+                        {section.items.map((item, index) => (
+                          <div
+                            key={`${section.heading}:${index}`}
+                            className={`task ${item.slug ? 'task-preview-button' : ''} ${item.completed ? 'done' : ''}`}
+                            role={item.slug ? 'button' : undefined}
+                            tabIndex={item.slug ? 0 : undefined}
+                            onClick={item.slug ? () => openPageBySlug(item.slug) : undefined}
+                            onKeyDown={item.slug ? (event) => handlePreviewCardKeyDown(event, () => openPageBySlug(item.slug)) : undefined}
+                          >
+                            <AssigneePills assignees={item.assignees} invalidAssignees={item.invalid_assignees} />
+                            <MarkdownDocument
+                              markdown={stripSourceReferences(item.markdown)}
+                              sourceSlug={item.slug || tasks.slug}
+                              onRelativeLinkClick={openPreview}
+                            />
                           </div>
                         ))}
                       </div>
-                    ) : (
-                      <div className="empty-copy">No current health warnings.</div>
-                    )}
+                    ))}
                   </div>
-                ) : null}
-              </div>
-            </div>
-          </div>
-
-          <div className={`view-stage ${view === 'graph' || view === 'explorer' || view === 'recents' ? 'view-stage-graph' : 'view-stage-list'}`}>
-            {view === 'tasks' ? (
-              <div className="list-page-card standalone-list-region">
-                <AssigneeFilter members={members} value={assigneeFilter} onChange={handleAssigneeFilterChange} disabled={assigneeLoading} />
-                <div className="task-section">
-                  {assigneeLoading ? <ListLoadingState label="Loading tasks" /> : displayTaskSections.map((section) => (
-                    <div key={section.heading} className="task-group">
-                      <h3>{section.heading}</h3>
-                      {section.items.map((item, index) => (
-                        <div
-                          key={`${section.heading}:${index}`}
-                          className={`task ${item.slug ? 'task-preview-button' : ''} ${item.completed ? 'done' : ''}`}
-                          role={item.slug ? 'button' : undefined}
-                          tabIndex={item.slug ? 0 : undefined}
-                          onClick={item.slug ? () => openPageBySlug(item.slug) : undefined}
-                          onKeyDown={item.slug ? (event) => handlePreviewCardKeyDown(event, () => openPageBySlug(item.slug)) : undefined}
-                        >
-                          <AssigneePills assignees={item.assignees} invalidAssignees={item.invalid_assignees} />
-                          <MarkdownDocument
-                            markdown={stripSourceReferences(item.markdown)}
-                            sourceSlug={item.slug || tasks.slug}
-                            onRelativeLinkClick={openPreview}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  ))}
                 </div>
-              </div>
-            ) : null}
+              ) : null}
 
-            {view === 'graph' ? (
-              <GraphPanel
-                graph={displayGraph}
-                motionEvent={graphMotion}
-                demoMode={demoMode}
-                demoSeed={demoSeed}
-                visualizerId={visualizerId}
-                setVisualizerId={setVisualizerId}
-                nodeShape={nodeShape}
-                setNodeShape={setNodeShape}
-                nodeFill={nodeFill}
-                setNodeFill={setNodeFill}
-                nodeIcon={nodeIcon}
-                setNodeIcon={setNodeIcon}
-                nodeSize={nodeSize}
-                setNodeSize={setNodeSize}
-                nodeSizeMode={nodeSizeMode}
-                setNodeSizeMode={setNodeSizeMode}
-                arcStyle={arcStyle}
-                setArcStyle={setArcStyle}
-                arcAnimation={arcAnimation}
-                setArcAnimation={setArcAnimation}
-                layoutStyle={layoutStyle}
-                labelStyle={labelStyle}
-                setLabelStyle={setLabelStyle}
-                colorMode={colorMode}
-                setColorMode={setColorMode}
-                colorPaletteId={colorPaletteId}
-                setColorPaletteId={setColorPaletteId}
-                typeColors={typeColors}
-                setTypeColors={setTypeColors}
-                flowVisible={flowVisible}
-                setFlowVisible={setFlowVisible}
-                autoRotate={autoRotate}
-                setAutoRotate={setAutoRotate}
-                flowTasks={graphFlowTasks}
-                visualizerRef={visualizerRef}
-                shortcutsEnabled={!healthOpen && !settingsOpen && !menuOpen}
-                activeSlug={activeGraphSlug}
-                initialDomains={activeDomainScope}
-                onDomainScopeChange={(domains) => navigate({ domain: domains[0] || '' })}
-                onActiveSlugChange={setActiveGraphSlug}
-                onNodeOpen={handleGraphNodeOpen}
-                onGraphNodeSelect={handleGraphNodeSelect}
-                lineage={lineage}
-                onLineageClose={clearGraphFocus}
-              />
-            ) : null}
+              {view === 'graph' ? (
+                <GraphPanel
+                  graph={displayGraph}
+                  motionEvent={graphMotion}
+                  demoMode={demoMode}
+                  demoSeed={demoSeed}
+                  visualizerId={visualizerId}
+                  setVisualizerId={setVisualizerId}
+                  nodeShape={nodeShape}
+                  setNodeShape={setNodeShape}
+                  nodeFill={nodeFill}
+                  setNodeFill={setNodeFill}
+                  nodeIcon={nodeIcon}
+                  setNodeIcon={setNodeIcon}
+                  nodeSize={nodeSize}
+                  setNodeSize={setNodeSize}
+                  nodeSizeMode={nodeSizeMode}
+                  setNodeSizeMode={setNodeSizeMode}
+                  arcStyle={arcStyle}
+                  setArcStyle={setArcStyle}
+                  arcAnimation={arcAnimation}
+                  setArcAnimation={setArcAnimation}
+                  layoutStyle={layoutStyle}
+                  labelStyle={labelStyle}
+                  setLabelStyle={setLabelStyle}
+                  colorMode={colorMode}
+                  setColorMode={setColorMode}
+                  colorPaletteId={colorPaletteId}
+                  setColorPaletteId={setColorPaletteId}
+                  typeColors={typeColors}
+                  setTypeColors={setTypeColors}
+                  flowVisible={flowVisible}
+                  setFlowVisible={setFlowVisible}
+                  autoRotate={autoRotate}
+                  setAutoRotate={setAutoRotate}
+                  flowTasks={graphFlowTasks}
+                  visualizerRef={visualizerRef}
+                  shortcutsEnabled={!healthOpen && !settingsOpen && !menuOpen}
+                  activeSlug={activeGraphSlug}
+                  initialDomains={activeDomainScope}
+                  onDomainScopeChange={(domains) => navigate({ domain: domains[0] || '' })}
+                  onActiveSlugChange={setActiveGraphSlug}
+                  onNodeOpen={handleGraphNodeOpen}
+                  onGraphNodeSelect={handleGraphNodeSelect}
+                  lineage={lineage}
+                  onLineageClose={clearGraphFocus}
+                />
+              ) : null}
 
-            {view === 'explorer' && filesystemExplorerEnabled ? (
-              <ExplorerPanel
-                explorer={displayExplorer}
-                demoMode={demoMode}
-                demoSeed={demoSeed}
-              />
-            ) : null}
+              {view === 'explorer' && filesystemExplorerEnabled ? (
+                <ExplorerPanel
+                  explorer={displayExplorer}
+                  demoMode={demoMode}
+                  demoSeed={demoSeed}
+                />
+              ) : null}
 
-            {view === 'recents' ? (
-              <RecentsPanel onOpenPage={handleGraphNodeOpen} selectedSlug={preview?.slug} demoMode={demoMode} typeColors={typeColors} shortcutsEnabled={!healthOpen && !settingsOpen && !menuOpen} />
-            ) : null}
+              {view === 'recents' ? (
+                <RecentsPanel onOpenPage={handleGraphNodeOpen} selectedSlug={preview?.slug} demoMode={demoMode} typeColors={typeColors} shortcutsEnabled={!healthOpen && !settingsOpen && !menuOpen} />
+              ) : null}
 
-            {content}
+              {content}
 
-            {view === 'analytics' ? <AnalyticsPanel analytics={analytics} /> : null}
-          </div>
+              {view === 'analytics' ? <AnalyticsPanel analytics={analytics} /> : null}
+            </div>
 
-        </main>
+          </main>
 
-        <PageSidecar
-          preview={preview}
-          overlayContainerRef={setOverlaySidecarContainer}
-          onResizeStart={startSidecarResize}
-          onClose={clearGraphFocus}
-          onRelativeLinkClick={openPreview}
-          onRawLinkClick={openRawFile}
-          onPageOpen={openPageBySlug}
-          onVisibilityChange={changePageVisibility}
-        />
-      </div>
-        </GraphThemeProvider>
-      )}
-    </OverlaysController>
+          <PageSidecar
+            preview={preview}
+            overlayContainerRef={setOverlaySidecarContainer}
+            onResizeStart={startSidecarResize}
+            onClose={clearGraphFocus}
+            onRelativeLinkClick={openPreview}
+            onRawLinkClick={openRawFile}
+            onPageOpen={openPageBySlug}
+            onVisibilityChange={changePageVisibility}
+          />
+        </div>
+          </GraphThemeProvider>
+        )}
+      </OverlaysController>
+    </>
   );
 }
 
@@ -2241,50 +2253,265 @@ async function fetchJson(url, options) {
   return response.json();
 }
 
-function LoadingSplash() {
-  const nodes = useMemo(() => [
-    { x: 23, y: 42, r: 3 },
-    { x: 35, y: 28, r: 2.4 },
-    { x: 43, y: 54, r: 2.8 },
-    { x: 55, y: 35, r: 3.2 },
-    { x: 66, y: 49, r: 2.5 },
-    { x: 76, y: 31, r: 2.2 },
-  ], []);
-  const edges = [
-    [0, 1],
-    [0, 2],
-    [1, 3],
-    [2, 3],
-    [3, 4],
-    [4, 5],
-  ];
+const SPLASH_EXIT_MS = 560;
+const SPLASH_CANVAS = { width: 560, height: 430, squash: 0.8 };
+// One loop, in seconds: grow, reorganise into clusters, fold back into the icon.
+const SPLASH_TIMING = { morphAt: 3.6, morphFor: 1.7, foldAt: 7, foldSpread: 1.6, cycle: 9.4 };
+const SPLASH_REDUCED_MOTION_FRAME = 6.4;
+
+const splashClamp = (value) => Math.max(0, Math.min(1, value));
+const splashLerp = (from, to, amount) => from + (to - from) * amount;
+const splashEaseInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2);
+const splashEaseOutBack = (t) => 1 + 2.4 * ((t - 1) ** 3) + 1.4 * ((t - 1) ** 2);
+
+function splashRandom(seed) {
+  let state = seed;
+  return () => {
+    state = (state + 0x6D2B79F5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// A small tree around the icon with two layouts per node: a radial tree (ax, ay)
+// and clusters around each branch root (bx, by). The node count stays under 30.
+function buildSplashGraph(seed) {
+  const random = splashRandom(seed);
+  const nodes = [];
+  const branchCount = 5 + (random() < 0.5 ? 1 : 0);
+  const baseAngle = random() * Math.PI * 2;
+  const wedge = (Math.PI * 2) / branchCount;
+  const depthRadius = [0, 84, 140, 192];
+  const addNode = (parent, depth, branch, angle) => {
+    const radius = depthRadius[depth] + (random() - 0.5) * 16;
+    const parentBirth = parent < 0 ? 0 : nodes[parent].birth;
+    nodes.push({
+      parent,
+      depth,
+      ax: Math.cos(angle) * radius,
+      ay: Math.sin(angle) * radius,
+      bx: 0,
+      by: 0,
+      birth: Math.max(parentBirth + 0.28, (depth - 1) * 0.85 + branch * 0.1 + random() * 0.5 + 0.15),
+      death: 0,
+      size: [0, 4.4, 3.2, 2.4][depth],
+      alpha: [0, 0.95, 0.75, 0.55][depth],
+      wobble: random() * Math.PI * 2,
+      x: 0,
+      y: 0,
+      presence: 0,
+      visibility: 0,
+    });
+    return nodes.length - 1;
+  };
+  const roots = [];
+  for (let branch = 0; branch < branchCount; branch += 1) {
+    const middle = baseAngle + branch * wedge + (random() - 0.5) * 0.25;
+    const root = addNode(-1, 1, branch, middle);
+    roots.push(root);
+    const childCount = 2 + Math.floor(random() * 2);
+    const members = [];
+    for (let child = 0; child < childCount; child += 1) {
+      const angle = middle + (child - (childCount - 1) / 2) * ((wedge * 0.8) / childCount);
+      const childIndex = addNode(root, 2, branch, angle);
+      members.push(childIndex);
+      if (random() < 0.6) {
+        const leafCount = 1 + Math.floor(random() * 2);
+        for (let leaf = 0; leaf < leafCount; leaf += 1) {
+          members.push(addNode(childIndex, 3, branch, angle + (leaf - (leafCount - 1) / 2) * 0.17));
+        }
+      }
+    }
+    const clusterAngle = middle + 0.55;
+    const clusterX = Math.cos(clusterAngle) * 128;
+    const clusterY = Math.sin(clusterAngle) * 128;
+    nodes[root].bx = clusterX;
+    nodes[root].by = clusterY;
+    const spin = random() * Math.PI * 2;
+    members.forEach((index, position) => {
+      const angle = spin + (position / members.length) * Math.PI * 2;
+      const radius = nodes[index].depth === 2 ? 32 : 52;
+      nodes[index].bx = clusterX + Math.cos(angle) * radius;
+      nodes[index].by = clusterY + Math.sin(angle) * radius;
+    });
+  }
+  const lastBirth = Math.max(...nodes.map((node) => node.birth));
+  nodes.forEach((node) => {
+    node.death = SPLASH_TIMING.foldAt + (1 - node.birth / lastBirth) * SPLASH_TIMING.foldSpread;
+  });
+  const leaves = nodes.map((_, index) => index).filter((index) => !nodes.some((node) => node.parent === index));
+  const signals = [];
+  for (let index = 0; index < 6; index += 1) {
+    const chain = [];
+    for (let cursor = leaves[Math.floor(random() * leaves.length)]; cursor >= 0; cursor = nodes[cursor].parent) {
+      chain.unshift(cursor);
+    }
+    signals.push({ chain, start: 4.3 + index * 0.42 });
+  }
+  return { nodes, roots, signals };
+}
+
+// Draws one frame at `time` seconds into the loop and returns the icon scale.
+function drawSplashFrame(context, graph, time) {
+  const { width, height, squash } = SPLASH_CANVAS;
+  const { nodes, roots, signals } = graph;
+  const morph = splashEaseInOut(splashClamp((time - SPLASH_TIMING.morphAt) / SPLASH_TIMING.morphFor));
+  const turn = 0.05 * time - 0.2;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  const white = (alpha) => `rgba(255,255,255,${alpha})`;
+  const parentPoint = (node) => (node.parent < 0 ? { x: 0, y: 0 } : nodes[node.parent]);
+
+  context.clearRect(0, 0, width, height);
+  context.save();
+  context.translate(width / 2, height / 2);
+
+  let visibleTotal = 0;
+  for (const node of nodes) {
+    const grow = splashEaseOutBack(splashClamp((time - node.birth) / 0.7));
+    const fold = splashClamp((time - node.death) / 0.6) ** 3;
+    node.presence = grow * (1 - fold);
+    node.visibility = splashClamp((time - node.birth) / 0.25) * (1 - fold);
+    const layoutX = splashLerp(node.ax, node.bx, morph) + Math.sin(time * 1.3 + node.wobble) * 3;
+    const layoutY = splashLerp(node.ay, node.by, morph) + Math.cos(time * 1.1 + node.wobble) * 3;
+    const origin = parentPoint(node);
+    node.x = splashLerp(origin.x, layoutX * cos - layoutY * sin, node.presence);
+    node.y = splashLerp(origin.y, (layoutX * sin + layoutY * cos) * squash, node.presence);
+    visibleTotal += node.visibility;
+  }
+
+  const halo = context.createRadialGradient(0, 0, 0, 0, 0, 190);
+  halo.addColorStop(0, white(0.03 + 0.07 * (visibleTotal / nodes.length)));
+  halo.addColorStop(1, white(0));
+  context.fillStyle = halo;
+  context.fillRect(-width / 2, -height / 2, width, height);
+
+  context.lineCap = 'round';
+  context.lineWidth = 1;
+  // Links between neighbouring clusters appear once the graph has reorganised.
+  roots.forEach((rootIndex, position) => {
+    const from = nodes[rootIndex];
+    const to = nodes[roots[(position + 1) % roots.length]];
+    const alpha = 0.13 * morph * Math.min(from.visibility, to.visibility);
+    if (alpha < 0.004) return;
+    context.strokeStyle = white(alpha);
+    context.beginPath();
+    context.moveTo(from.x, from.y);
+    context.lineTo(to.x, to.y);
+    context.stroke();
+  });
+  for (const node of nodes) {
+    if (node.visibility < 0.004) continue;
+    const origin = parentPoint(node);
+    context.strokeStyle = white(0.24 * node.visibility);
+    context.beginPath();
+    context.moveTo(origin.x, origin.y);
+    context.lineTo(node.x, node.y);
+    context.stroke();
+  }
+
+  // Signals: a dot with a short tail runs from the icon out to a leaf.
+  const hop = 0.42;
+  for (const signal of signals) {
+    const span = signal.chain.length * hop;
+    const local = time - signal.start;
+    const leaf = nodes[signal.chain[signal.chain.length - 1]];
+    if (local > 0 && local < span) {
+      for (let tail = 0; tail < 6; tail += 1) {
+        const at = local - tail * 0.022;
+        if (at <= 0) break;
+        const segment = Math.min(signal.chain.length - 1, Math.floor(at / hop));
+        const node = nodes[signal.chain[segment]];
+        const origin = parentPoint(node);
+        const along = splashEaseInOut(splashClamp(at / hop - segment));
+        context.fillStyle = white((1 - tail / 6) * leaf.visibility);
+        context.beginPath();
+        context.arc(splashLerp(origin.x, node.x, along), splashLerp(origin.y, node.y, along), 2 - tail * 0.22, 0, Math.PI * 2);
+        context.fill();
+      }
+    }
+    // Each node the signal reaches sends out a ripple.
+    signal.chain.forEach((nodeIndex, position) => {
+      const ring = (local - (position + 1) * hop) / 0.65;
+      if (ring <= 0 || ring >= 1) return;
+      const node = nodes[nodeIndex];
+      const eased = 1 - (1 - ring) ** 2;
+      context.strokeStyle = white((1 - ring) * 0.9 * node.visibility);
+      context.beginPath();
+      context.arc(node.x, node.y, node.size * (1 + eased * 2.6) + eased * 3, 0, Math.PI * 2);
+      context.stroke();
+    });
+  }
+
+  for (const node of nodes) {
+    if (node.visibility < 0.004) continue;
+    context.fillStyle = white(node.alpha * node.visibility);
+    context.beginPath();
+    context.arc(node.x, node.y, node.size * (0.55 + 0.45 * Math.min(1, node.presence)), 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+
+  // The icon pulses as the last nodes fold in and the next graph leaves.
+  const pulse = Math.exp(-((time - 9.2) ** 2) / 0.04) + Math.exp(-((time + 0.2) ** 2) / 0.04);
+  return 1 + 0.06 * pulse;
+}
+
+function LoadingSplash({ leaving = false }) {
+  const canvasRef = useRef(null);
+  const iconRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!context) return undefined;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let seed = Math.floor(Math.random() * 100000);
+    let graph = buildSplashGraph(seed);
+    let cycleStart = null;
+    let frameId = 0;
+
+    const paint = (time) => {
+      const scale = drawSplashFrame(context, graph, time);
+      if (iconRef.current) iconRef.current.style.scale = reducedMotion ? '1' : scale.toFixed(4);
+    };
+    const resize = () => {
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const bounds = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.round(bounds.width * ratio));
+      canvas.height = Math.max(1, Math.round(bounds.height * ratio));
+      context.setTransform(canvas.width / SPLASH_CANVAS.width, 0, 0, canvas.height / SPLASH_CANVAS.height, 0, 0);
+      if (reducedMotion) paint(SPLASH_REDUCED_MOTION_FRAME);
+    };
+    const tick = (now) => {
+      if (cycleStart === null) cycleStart = now;
+      let time = (now - cycleStart) / 1000;
+      if (time >= SPLASH_TIMING.cycle) {
+        seed += 7919;
+        graph = buildSplashGraph(seed);
+        cycleStart = now;
+        time = 0;
+      }
+      paint(time);
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    resize();
+    window.addEventListener('resize', resize);
+    if (!reducedMotion) frameId = window.requestAnimationFrame(tick);
+    return () => {
+      window.removeEventListener('resize', resize);
+      window.cancelAnimationFrame(frameId);
+    };
+  }, []);
 
   return (
-    <main className="splash-main" aria-busy="true">
+    <div className={`splash-main${leaving ? ' is-leaving' : ''}`} aria-busy={!leaving} aria-hidden={leaving || undefined}>
       <section className="splash-stage" aria-label="Loading dashboard">
-        <div className="splash-mark" aria-hidden="true">
-          <img src="/assets/apple-touch-icon.png" alt="" />
-          <svg viewBox="0 0 100 76" className="splash-graph">
-            <rect x="1" y="1" width="98" height="74" rx="18" />
-            {edges.map(([from, to]) => (
-              <line
-                key={`${from}:${to}`}
-                x1={nodes[from].x}
-                y1={nodes[from].y}
-                x2={nodes[to].x}
-                y2={nodes[to].y}
-              />
-            ))}
-            {nodes.map((node, index) => (
-              <circle
-                key={index}
-                cx={node.x}
-                cy={node.y}
-                r={node.r}
-                style={{ animationDelay: `${index * 120}ms` }}
-              />
-            ))}
-          </svg>
+        <div className="splash-graph" aria-hidden="true">
+          <canvas ref={canvasRef} />
+          <img ref={iconRef} className="splash-icon" src="/assets/apple-touch-icon.png" alt="" />
         </div>
         <div className="splash-copy">
           <div className="splash-kicker">Opening brain</div>
@@ -2294,7 +2521,7 @@ function LoadingSplash() {
           <span />
         </div>
       </section>
-    </main>
+    </div>
   );
 }
 
