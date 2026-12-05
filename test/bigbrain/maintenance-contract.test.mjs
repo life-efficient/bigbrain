@@ -99,3 +99,20 @@ test('required collection validators retain failure evidence without inventing r
   assert.match(cases, /only a creation timestamp and a proposed call/);
   assert.match(cases, /missing or whose inspection reveals record mutations/);
 });
+
+
+test('recurring checkpoints survive missing scratch evidence without false unchanged claims', async () => {
+  const skill = await read('skills/bigbrain-maintain/SKILL.md');
+  assert.match(skill, /temporary workspace reports must not be the sole evidence/);
+  const rules = await read('skills/bigbrain-maintain/references/repair-rules.md');
+  for (const requirement of [
+    'exact unresolved delivery IDs, listener names, errors, source status, dispositions and next actions',
+    'same-basename Markdown sidecar',
+    'verify both the binding and readable contents',
+    'Matching aggregate counts do not establish unchanged IDs, errors or dispositions',
+    'Record the new baseline and the unavailable comparison distinctly',
+  ]) assert.ok(rules.includes(requirement), requirement);
+  const cases = await read('skills/bigbrain-maintain/tests/cases.md');
+  assert.match(cases, /prior daily workspace was deleted/);
+  assert.match(cases, /saved only as a JSON file in a temporary work directory/);
+});
