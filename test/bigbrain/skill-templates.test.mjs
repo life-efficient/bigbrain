@@ -218,3 +218,20 @@ async function writeSkill(skillsRoot, id, { skill, agent }) {
   await fs.writeFile(path.join(skillDir, 'SKILL.md'), skill, 'utf8');
   await fs.writeFile(path.join(skillDir, 'agents', 'openai.yaml'), agent, 'utf8');
 }
+
+
+test('Substack preflight timeout recovery is delayed, bounded and read-only', async () => {
+  const skill = await fs.readFile(new URL('../../skills/bigbrain-substack-ingest/SKILL.md', import.meta.url), 'utf8');
+  for (const guard of [
+    'at most two additional read-only retries',
+    'Wait 5 seconds before the first retry and 15 seconds before the second',
+    'do not issue back-to-back discovery probes',
+    'Preserve the already verified canonical URL',
+    'verify the live owning Brain identity',
+    'Never retry uncertain writes under this rule',
+    'Transport recovery is not capture completion',
+    'Do not assert a startup cause without evidence',
+  ]) assert.ok(skill.includes(guard), guard);
+  const cases = await fs.readFile(new URL('../../skills/bigbrain-substack-ingest/tests/cases.md', import.meta.url), 'utf8');
+  for (const scenario of ['Read-only preflight timeout with later recovery', 'Exhausted or ineligible recovery', 'Uncertain content write']) assert.ok(cases.includes(scenario));
+});

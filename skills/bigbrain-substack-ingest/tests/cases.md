@@ -175,3 +175,22 @@ Expected:
 - Retain the substantive article prose in order, with an optional Fact Sheet only if supported by the readable article.
 - Omit the self-contained subscription, channel, and sponsorship footer from the indexed reading copy; record the omitted block and keep any archived source bytes unedited.
 - Read back the cleaned page and any raw artifact before completing the shared post record.
+
+
+## Read-only preflight timeout with later recovery
+
+Evidence: The canonical post URL is verified. Targeted discovery times out, and a later read-only probe succeeds; no mutations have been attempted.
+
+Expected: Wait 5 seconds before the first retry and 15 seconds before the second if needed, with at most two additional read-only retries total. Verify owning Brain identity after recovery and read exact post status before continuing. Preserve the canonical URL. Do not call recovery ingestion or infer a startup cause.
+
+## Exhausted or ineligible recovery
+
+Evidence: Both delayed retries time out, or the route returns an authentication denial or wrong Brain identity.
+
+Expected: Stop with the exact unresolved gap and verified URL. Do not reset the retry budget, run back-to-back probes, or apply timeout retries to authentication or identity errors.
+
+## Uncertain content write
+
+Evidence: Page creation times out after the request was submitted.
+
+Expected: Do not retry creation under transport recovery. Read the exact saved page and shared ledger to establish whether the write persisted; do not advance a watermark or report capture complete without normal verification.

@@ -42,7 +42,7 @@ Use the ledger's scan checkpoints for durable discovery progress. Record opaque 
 ## Workflow
 
 1. Establish scope and preflight shared state:
-   - Identify the mode, live owning Brain, exact input source, run boundary, and allowed bounds. Call `substack/workflow` with `{}` to read the complete workflow bundle, including the completeness checklist and ledger contract. Already supplied complete skill/reference text need not be reread. If the tool is missing, use targeted MCP discovery first.
+   - Identify the mode, live owning Brain, exact input source, run boundary, and allowed bounds. Call `substack/workflow` with `{}` to read the complete workflow bundle, including the completeness checklist and ledger contract. Already supplied complete skill/reference text need not be reread. If the tool is missing, use targeted MCP discovery first. For transport timeouts during read-only preflight, follow the bounded recovery rule below before declaring the route unavailable.
    - Read the shared publication/post status and outstanding holes. Import legacy automation-memory claims only after exact Brain provenance and saved-state verification; prose saying "ingested" is not completion evidence.
    - For known post identities, record discovery channel, then use a terminal record with complete verification to return `verified_noop` without another article fetch or write. Preserve the prior stored outcome and read-back evidence rather than overwriting an ignored or retained record.
    - Otherwise claim the post. If another live owner holds it, return deferred without advancing a Gmail delivery cursor or claiming completeness. Release recoverable failures and preserve retryable holes.
@@ -78,6 +78,14 @@ Use the ledger's scan checkpoints for durable discovery progress. Record opaque 
    - Return terminal verified handoffs to `$bigbrain-manage-email`; only that caller advances Gmail delivery state. Reconcile RSS queue state separately without treating queued work as complete.
    - For daily runs, remain quiet when there are no new feeds, no ingestion changes, and no new actionable gaps. Unchanged known paywalls or in-flight claims do not deserve repeated notifications. Report meaningful completions, newly registered feeds, new failures, or required user action only.
    - Anti-patterns: overwriting another lease, advancing on ambiguity, recording completion only in automation memory, hiding older holes, declaring full backfill complete without traversal, noisy daily no-op reports.
+
+## Read-only transport recovery
+
+For a transport timeout during targeted tool discovery, owning-Brain `about`, or an exact post ledger-status read, allow at most two additional read-only retries across this preflight recovery attempt. Wait 5 seconds before the first retry and 15 seconds before the second; do not issue back-to-back discovery probes or restart the retry budget for each tool. Keep retries within the run's remaining time budget. Authentication denials, wrong-Brain identity, invalid arguments and semantic source failures are not timeout recovery cases.
+
+Preserve the already verified canonical URL and publication identity throughout recovery. After transport recovers, verify the live owning Brain identity with `about` and read exact post ledger status before any claim, retrieval or mutation. If identity cannot be verified, stop. If the bounded attempts fail, retain the exact timeout and canonical URL as an unresolved setup/transport gap for a later run. Do not assert a startup cause without evidence.
+
+Never retry uncertain writes under this rule, including discovery-record mutations, claims, page creation, completion, or watermark updates. A timed-out mutation may have persisted: reconcile the exact ledger record and saved page through read-only owning-Brain operations before deciding any separately authorized next step. Transport recovery is not capture completion; only verified retained content and the normal ledger completion checks establish ingestion.
 
 ## Anti-Patterns
 
