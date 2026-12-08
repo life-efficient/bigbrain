@@ -1017,6 +1017,13 @@ test('sync preserves unchanged FTS rows, repairs missing text, and always rebuil
     raw.exec("UPDATE pages_fts SET title='Wrong parser result' WHERE slug='people/alice'");
     await syncBrain({ config, apiKey: null });
     assert.equal(raw.prepare("SELECT title FROM pages_fts WHERE slug='people/alice'").get().title, 'Zephyra');
+    raw.exec("INSERT INTO pages_fts (slug,title,summary,compiled_truth,timeline,body_text) SELECT slug,title,summary,compiled_truth,timeline,body_text FROM pages_fts WHERE slug='people/alice'");
+    assert.equal(raw.prepare("SELECT count(*) AS n FROM pages_fts WHERE slug='people/alice'").get().n, 2);
+    await syncBrain({ config, apiKey: null });
+    assert.equal(raw.prepare("SELECT count(*) AS n FROM pages_fts WHERE slug='people/alice'").get().n, 1);
+    raw.exec("UPDATE pages_fts SET rowid=19001 WHERE slug='people/alice'; UPDATE pages_fts SET rowid=19002 WHERE slug='people/bob'");
+    await syncBrain({ config, apiKey: null });
+    assert.equal(rowid(), 19001, 'repaired duplicate becomes stable on next sync');
     raw.exec('DELETE FROM pages_fts');
     await syncBrain({ config, apiKey: null });
     assert.equal(raw.prepare('SELECT count(*) AS n FROM pages_fts').get().n, 2);

@@ -708,9 +708,15 @@ export function snapshotSqliteSearchIndex(db) {
   const raw = unwrapSqlite(db);
   const hashes = new Map(raw.prepare('SELECT slug, content_hash FROM pages').all()
     .map((row) => [row.slug, row.content_hash]));
-  return new Map(raw.prepare('SELECT slug, title, summary, compiled_truth, timeline, body_text FROM pages_fts').all()
-    .map((row) => [row.slug, searchIndexHash(hashes.get(row.slug), row.title, row.summary,
-      row.compiled_truth, row.timeline, row.body_text)]));
+  const snapshot = new Map();
+  for (const row of raw.prepare('SELECT slug, title, summary, compiled_truth, timeline, body_text FROM pages_fts').all()) {
+    // Duplicate rows must take the normal delete-and-replace repair path, even
+    // when their text is identical. Keep the sentinel for every later duplicate.
+    snapshot.set(row.slug, snapshot.has(row.slug) ? null
+      : searchIndexHash(hashes.get(row.slug), row.title, row.summary,
+        row.compiled_truth, row.timeline, row.body_text));
+  }
+  return snapshot;
 }
 
 function searchIndexHash(...values) {
