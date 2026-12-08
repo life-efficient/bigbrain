@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { ensureDefaultRoles, ensureDefaultRolesSync } from './roles.js';
 import { commitMessageSchema, normalizeSourceType, provenanceSchema } from './source-taxonomy.js';
 import { latestTimelineDate } from './timeline.js';
@@ -703,18 +704,36 @@ async function ensurePostgresSharedGroupColumns(db) {
 
 // One FTS scan per sync, rather than an unindexed slug scan for every unchanged page.
 // Hash actual indexed text too, so parser upgrades and missing rows are repaired.
-export function snapshotSqliteSearchIndex(db) {
+export async function snapshotSqliteSearchIndex(db) {
   if (db.backend !== 'sqlite') return null;
   const raw = unwrapSqlite(db);
   const hashes = new Map(raw.prepare('SELECT slug, content_hash FROM pages').all()
     .map((row) => [row.slug, row.content_hash]));
   const snapshot = new Map();
-  for (const row of raw.prepare('SELECT slug, title, summary, compiled_truth, timeline, body_text FROM pages_fts').all()) {
-    // Duplicate rows must take the normal delete-and-replace repair path, even
-    // when their text is identical. Keep the sentinel for every later duplicate.
-    snapshot.set(row.slug, snapshot.has(row.slug) ? null
-      : searchIndexHash(hashes.get(row.slug), row.title, row.summary,
-        row.compiled_truth, row.timeline, row.body_text));
+  const lastRow = raw.prepare('SELECT rowid FROM pages_fts ORDER BY rowid DESC LIMIT 1');
+  lastRow.setReadBigInts(true);
+  const end = lastRow.get()?.rowid;
+  if (end === undefined) return snapshot;
+
+  const batchSize = 16;
+  const batch = raw.prepare(`
+    SELECT rowid, slug, title, summary, compiled_truth, timeline, body_text FROM pages_fts
+    WHERE rowid >= ? AND rowid <= ? ORDER BY rowid LIMIT ?
+  `);
+  batch.setReadBigInts(true);
+  let nextRowid = -(2n ** 63n);
+  while (nextRowid <= end) {
+    // Finish each statement before yielding so no read cursor pins the WAL.
+    const rows = batch.all(nextRowid, end, batchSize);
+    for (const row of rows) {
+      // Duplicate rows must take the normal repair path, including identical rows.
+      snapshot.set(row.slug, snapshot.has(row.slug) ? null
+        : searchIndexHash(hashes.get(row.slug), row.title, row.summary,
+          row.compiled_truth, row.timeline, row.body_text));
+    }
+    if (rows.length < batchSize) break;
+    nextRowid = rows.at(-1).rowid + 1n;
+    await yieldToEventLoop();
   }
   return snapshot;
 }

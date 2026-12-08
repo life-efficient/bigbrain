@@ -51,7 +51,7 @@ export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, e
     if (!knownSlugs.has(indexedSlug)) await deletePageIndex(db, indexedSlug);
   }
 
-  const searchIndexSnapshot = snapshotSqliteSearchIndex(db);
+  const searchIndexSnapshot = await snapshotSqliteSearchIndex(db);
   for (let i = 0; i < pages.length; i += 1) {
     await replacePageIndex(db, pages[i], { searchIndexSnapshot });
     if (i % 25 === 24) await yieldToEventLoop();

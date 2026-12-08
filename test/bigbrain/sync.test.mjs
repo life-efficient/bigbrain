@@ -1033,8 +1033,12 @@ test('SQLite sync preserves unchanged page, search and link rows and repairs sta
     raw.exec("UPDATE pages_fts SET title='Wrong parser result' WHERE slug='people/alice'");
     await syncBrain({ config, apiKey: null });
     assert.equal(raw.prepare("SELECT title FROM pages_fts WHERE slug='people/alice'").get().title, 'Zephyra');
-    raw.exec("INSERT INTO pages_fts (slug,title,summary,compiled_truth,timeline,body_text) SELECT slug,title,summary,compiled_truth,timeline,body_text FROM pages_fts WHERE slug='people/alice'");
-    assert.equal(raw.prepare("SELECT count(*) AS n FROM pages_fts WHERE slug='people/alice'").get().n, 2);
+    raw.exec(`
+      WITH RECURSIVE copies(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM copies WHERE n<32)
+      INSERT INTO pages_fts (slug,title,summary,compiled_truth,timeline,body_text)
+      SELECT slug,title,summary,compiled_truth,timeline,body_text FROM pages_fts, copies WHERE slug='people/alice'
+    `);
+    assert.equal(raw.prepare("SELECT count(*) AS n FROM pages_fts WHERE slug='people/alice'").get().n, 33);
     await syncBrain({ config, apiKey: null });
     assert.equal(raw.prepare("SELECT count(*) AS n FROM pages_fts WHERE slug='people/alice'").get().n, 1);
     raw.exec("UPDATE pages_fts SET rowid=19001 WHERE slug='people/alice'; UPDATE pages_fts SET rowid=19002 WHERE slug='people/bob'");
