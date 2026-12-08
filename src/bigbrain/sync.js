@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import {
   deletePageIndex,
@@ -13,6 +14,7 @@ import {
   PAGE_EMBEDDING_SOURCE_TYPE,
   replaceLinksForPage,
   replacePageIndex,
+  snapshotSqliteSearchIndex,
   upsertFullDocumentEmbeddingForPage,
 } from './db.js';
 import { isAttachmentSidecarPath, isExcludedPath, matchesIncludeGlobs, shouldSkipSystemPath } from './file-selection.js';
@@ -48,8 +50,17 @@ export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, e
     if (!knownSlugs.has(indexedSlug)) await deletePageIndex(db, indexedSlug);
   }
 
-  for (const page of pages) await replacePageIndex(db, page);
-  for (const page of pages) await replaceLinksForPage(db, page.slug, page.links, knownSlugs);
+  const searchIndexSnapshot = snapshotSqliteSearchIndex(db);
+  for (let i = 0; i < pages.length; i += 1) {
+    await replacePageIndex(db, pages[i], { searchIndexSnapshot });
+    if (i % 25 === 24) await yieldToEventLoop();
+  }
+  // Always recompute links, including unchanged files: parser and target changes matter.
+  for (let i = 0; i < pages.length; i += 1) {
+    const page = pages[i];
+    await replaceLinksForPage(db, page.slug, page.links, knownSlugs);
+    if (i % 25 === 24) await yieldToEventLoop();
+  }
 
   const embeddingSelection = {
     pages_scanned: pages.length,

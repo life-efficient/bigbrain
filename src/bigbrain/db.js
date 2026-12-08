@@ -701,7 +701,23 @@ async function ensurePostgresSharedGroupColumns(db) {
   await pg.query('ALTER TABLE shared_group_pages ADD COLUMN IF NOT EXISTS public_summary TEXT');
 }
 
-export async function replacePageIndex(db, page) {
+// One FTS scan per sync, rather than an unindexed slug scan for every unchanged page.
+// Hash actual indexed text too, so parser upgrades and missing rows are repaired.
+export function snapshotSqliteSearchIndex(db) {
+  if (db.backend !== 'sqlite') return null;
+  const raw = unwrapSqlite(db);
+  const hashes = new Map(raw.prepare('SELECT slug, content_hash FROM pages').all()
+    .map((row) => [row.slug, row.content_hash]));
+  return new Map(raw.prepare('SELECT slug, title, summary, compiled_truth, timeline, body_text FROM pages_fts').all()
+    .map((row) => [row.slug, searchIndexHash(hashes.get(row.slug), row.title, row.summary,
+      row.compiled_truth, row.timeline, row.body_text)]));
+}
+
+function searchIndexHash(...values) {
+  return crypto.createHash('sha256').update(JSON.stringify(values)).digest('hex');
+}
+
+export async function replacePageIndex(db, page, { searchIndexSnapshot = null } = {}) {
   if (db.backend === 'postgres') {
     const now = new Date().toISOString();
     const updatedAt = await resolvePageUpdatedAt(page, now);
@@ -782,6 +798,8 @@ export async function replacePageIndex(db, page) {
     now,
   );
 
+  const searchHash = searchIndexHash(page.contentHash, page.title, page.summary, page.compiledTruth, page.timeline, page.bodyText);
+  if (searchIndexSnapshot?.get(page.slug) === searchHash) return;
   raw.prepare('DELETE FROM pages_fts WHERE slug = ?').run(page.slug);
   raw.prepare('INSERT INTO pages_fts (slug, title, summary, compiled_truth, timeline, body_text) VALUES (?, ?, ?, ?, ?, ?)')
     .run(page.slug, page.title, page.summary, page.compiledTruth, page.timeline, page.bodyText);

@@ -989,3 +989,65 @@ async function writeMarkdown(brainHome, relativePath, content) {
   await fs.writeFile(fullPath, content, 'utf8');
   return fullPath;
 }
+
+test('sync preserves unchanged FTS rows, repairs missing text, and always rebuilds links', async () => {
+  const fixture = await createFixture('bigbrain-fts-incremental-');
+  let raw;
+  try {
+    await writeMarkdown(fixture.brainHome, 'people/alice.md', '---\ntitle: Alice\nsummary: Original summary\n---\n# Alice\nOriginal body [[people/bob]]');
+    await writeMarkdown(fixture.brainHome, 'people/bob.md', '# Bob');
+    const config = await loadConfig({ configPath: fixture.configPath });
+    await syncBrain({ config, apiKey: null });
+    raw = new DatabaseSync(config.sqlitePath);
+    raw.exec("UPDATE pages_fts SET rowid=9001 WHERE slug='people/alice'; UPDATE pages_fts SET rowid=9002 WHERE slug='people/bob'; DELETE FROM links");
+    const rowid = () => raw.prepare("SELECT rowid FROM pages_fts WHERE slug='people/alice'").get().rowid;
+    await syncBrain({ config, apiKey: null });
+    assert.equal(rowid(), 9001, 'unchanged FTS row must not be deleted/reinserted');
+    assert.equal(raw.prepare("SELECT count(*) AS n FROM links WHERE from_slug='people/alice' AND to_slug='people/bob'").get().n, 1, 'stale/parser-era links rebuilt even without content change');
+    await writeMarkdown(fixture.brainHome, 'people/alice.md', '---\ntitle: Zephyra\nsummary: Quasar\ncustom: changed\n---\n# Alice\nNebula [[people/bob]]');
+    await syncBrain({ config, apiKey: null });
+    for (const query of ['Zephyra', 'Quasar', 'Nebula']) {
+      assert.equal(raw.prepare('SELECT slug FROM pages_fts WHERE pages_fts MATCH ?').get(query).slug, 'people/alice');
+    }
+    assert.match(raw.prepare("SELECT frontmatter_json FROM pages WHERE slug='people/alice'").get().frontmatter_json, /changed/);
+    raw.exec("DELETE FROM pages_fts WHERE slug='people/alice'");
+    await syncBrain({ config, apiKey: null });
+    assert.equal(raw.prepare("SELECT count(*) AS n FROM pages_fts WHERE pages_fts MATCH 'Nebula'").get().n, 1);
+    // A parser upgrade can change indexed text without changing raw file hashes.
+    raw.exec("UPDATE pages_fts SET title='Wrong parser result' WHERE slug='people/alice'");
+    await syncBrain({ config, apiKey: null });
+    assert.equal(raw.prepare("SELECT title FROM pages_fts WHERE slug='people/alice'").get().title, 'Zephyra');
+    raw.exec('DELETE FROM pages_fts');
+    await syncBrain({ config, apiKey: null });
+    assert.equal(raw.prepare('SELECT count(*) AS n FROM pages_fts').get().n, 2);
+  } finally {
+    raw?.close();
+    await fs.rm(fixture.rootDir, { recursive: true, force: true });
+  }
+});
+
+test('sync yields to event-loop callbacks during SQLite index writes', async () => {
+  const fixture = await createFixture('bigbrain-sync-yield-');
+  let raw;
+  let polling = true;
+  let sawPartialIndex = false;
+  try {
+    for (let i = 0; i < 60; i += 1) await writeMarkdown(fixture.brainHome, `people/p${i}.md`, `# Person ${i}`);
+    const config = await loadConfig({ configPath: fixture.configPath });
+    const db = await openDatabase(config);
+    raw = sqliteRawDatabase(db);
+    const poll = () => {
+      if (!polling) return;
+      const n = raw.prepare('SELECT count(*) AS n FROM pages_fts').get().n;
+      if (n > 0 && n < 60) sawPartialIndex = true;
+      setImmediate(poll);
+    };
+    setImmediate(poll);
+    await syncBrain({ config, apiKey: null });
+    assert.equal(sawPartialIndex, true, 'callbacks run before all synchronous writes finish');
+  } finally {
+    polling = false;
+    raw?.close();
+    await fs.rm(fixture.rootDir, { recursive: true, force: true });
+  }
+});
