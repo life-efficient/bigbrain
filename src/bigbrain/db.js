@@ -21,8 +21,12 @@ export const LEGACY_COMPILED_TRUTH_EMBEDDING_PAYLOAD_VERSION = 1;
 // of connections and rerunning the schema DDL concurrently.
 const postgresPoolEntries = new Map();
 
-export async function openDatabase(config) {
+export async function openDatabase(config, { readOnly = false } = {}) {
   if (config.storageBackend === 'postgres') return openPostgresDatabase(config);
+  if (readOnly) {
+    const db = new DatabaseSync(config.sqlitePath, { readOnly: true, timeout: 15_000 });
+    return { backend: 'sqlite', raw: db, close: () => db.close() };
+  }
   await fs.mkdir(path.dirname(config.sqlitePath), { recursive: true });
   const db = new DatabaseSync(config.sqlitePath, { timeout: 15_000 });
   initializeSqliteSchema(db);
@@ -1199,6 +1203,22 @@ export async function getPagesBySlugs(db, slugs) {
     FROM pages
     WHERE slug IN (${placeholders})
   `).all(...slugs);
+}
+
+export async function listPageAliasRecords(db) {
+  if (db.backend === 'postgres') {
+    return (await db.query(`
+      SELECT slug, frontmatter_json
+      FROM pages
+      WHERE jsonb_typeof(frontmatter_json->'aliases') IN ('string', 'array')
+    `)).rows;
+  }
+  return unwrapSqlite(db).prepare(`
+    SELECT slug, frontmatter_json
+    FROM pages
+    WHERE json_type(CASE WHEN json_valid(frontmatter_json) THEN frontmatter_json END, '$.aliases')
+      IN ('text', 'array')
+  `).all();
 }
 
 export async function getPageContentRecordsBySlugs(db, slugs) {

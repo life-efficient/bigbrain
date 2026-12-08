@@ -11,7 +11,7 @@ import {
   lexicalSearch,
   LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND,
   LEGACY_COMPILED_TRUTH_EMBEDDING_PAYLOAD_VERSION,
-  listPageSlugs,
+  listPageAliasRecords,
   semanticSearch,
 } from './db.js';
 import { DEFAULT_SEARCH_CONTEXT_MAX_BYTES } from './constants.js';
@@ -1078,14 +1078,14 @@ async function addAliasCandidates({ db, results, query }) {
   const normalizedQuery = normalizeComparableText(query);
   if (!normalizedQuery) return;
   const existingSlugs = new Set(results.map((result) => result.slug));
-  const slugs = await listPageSlugs(db);
-  const pages = await getPagesBySlugs(db, slugs);
+  const aliases = await listPageAliasRecords(db);
+  const matchingSlugs = aliases.filter((page) => !existingSlugs.has(page.slug)
+    && aliasesFromFrontmatter(page.frontmatter_json).some((alias) => normalizeComparableText(alias) === normalizedQuery))
+    .map((page) => page.slug);
+  const pages = await getPagesBySlugs(db, matchingSlugs);
   const topScore = results.length ? Math.max(...results.map((result) => Number(result.score) || 0)) : 1;
   const aliasCandidateScore = Math.max(topScore * 2, 2);
   for (const page of pages) {
-    if (existingSlugs.has(page.slug)) continue;
-    const aliases = aliasesFromFrontmatter(page.frontmatter_json);
-    if (!aliases.some((alias) => normalizeComparableText(alias) === normalizedQuery)) continue;
     results.push({
       slug: page.slug,
       title: page.title ?? page.slug,
@@ -1107,7 +1107,6 @@ async function addAliasCandidates({ db, results, query }) {
       boosts: [{ type: 'alias_candidate', multiplier: 2 }],
       rank_contributions: [{ source: 'alias', rank: 1, contribution: aliasCandidateScore }],
     });
-    existingSlugs.add(page.slug);
   }
 }
 

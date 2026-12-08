@@ -1486,7 +1486,7 @@ function memberResolutionFromAuthConfig(authConfig) {
 async function toolSearch(config, args) {
   const query = requireString(args.query, 'query');
   const limit = normalizeLimit(args.limit, 10);
-  const db = await openDatabase(config);
+  const db = await openDatabase(config, { readOnly: true });
   try {
     return await searchBrain({
       db,
@@ -1506,7 +1506,7 @@ async function toolQuery(config, args) {
     ? requireString(args.question, 'question')
     : requireString(args.query, 'query');
   const limit = normalizeLimit(args.limit, 6);
-  const db = await openDatabase(config);
+  const db = await openDatabase(config, { readOnly: true });
   try {
     return await queryBrain({
       db,
@@ -3037,7 +3037,7 @@ async function toolMembersUpsert(config, args, actor, authConfig) {
 async function assertRoleAllowed({ config, name, args, actor, authConfig }) {
   const permission = rolePermissionForTool(name);
   if (!permission) return;
-  const db = await openDatabase(config);
+  const db = await openDatabase(config, { readOnly: name === 'search' || name === 'query' });
   try {
     const member = await resolveActorMember(db, actor, memberResolutionFromAuthConfig(authConfig));
     if (!member) {
