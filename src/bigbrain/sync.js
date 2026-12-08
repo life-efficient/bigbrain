@@ -14,6 +14,7 @@ import {
   PAGE_EMBEDDING_SOURCE_TYPE,
   replaceLinksForPage,
   replacePageIndex,
+  snapshotSqliteLinks,
   snapshotSqliteSearchIndex,
   upsertFullDocumentEmbeddingForPage,
 } from './db.js';
@@ -56,9 +57,10 @@ export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, e
     if (i % 25 === 24) await yieldToEventLoop();
   }
   // Always recompute links, including unchanged files: parser and target changes matter.
+  const linkSnapshot = snapshotSqliteLinks(db);
   for (let i = 0; i < pages.length; i += 1) {
     const page = pages[i];
-    await replaceLinksForPage(db, page.slug, page.links, knownSlugs);
+    await replaceLinksForPage(db, page.slug, page.links, knownSlugs, { linkSnapshot });
     if (i % 25 === 24) await yieldToEventLoop();
   }
 

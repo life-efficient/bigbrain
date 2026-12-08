@@ -768,7 +768,29 @@ export async function replacePageIndex(db, page, { searchIndexSnapshot = null } 
   const raw = unwrapSqlite(db);
   const now = new Date().toISOString();
   const updatedAt = await resolvePageUpdatedAt(page, now);
-  raw.prepare(`
+  const fields = [
+    page.path,
+    page.type,
+    page.pageKind || 'canonical',
+    page.title,
+    page.summary,
+    JSON.stringify(page.frontmatter),
+    page.compiledTruth,
+    page.timeline,
+    page.bodyMarkdown,
+    page.bodyText,
+    page.contentHash,
+    updatedAt,
+  ];
+  // Avoid opening a write transaction for unchanged rows, including changes
+  // to the autoincrement sequence caused by an upsert that does nothing.
+  const unchanged = searchIndexSnapshot && raw.prepare(`
+    SELECT 1 FROM pages WHERE slug = ? AND (
+      path, type, page_kind, title, summary, frontmatter_json, compiled_truth,
+      timeline, body_markdown, body_text, content_hash, updated_at
+    ) IS (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).get(page.slug, ...fields);
+  if (!unchanged) raw.prepare(`
     INSERT INTO pages (
       slug, path, type, page_kind, title, summary, frontmatter_json, compiled_truth, timeline,
       body_markdown, body_text, content_hash, updated_at, last_indexed_at
@@ -787,22 +809,7 @@ export async function replacePageIndex(db, page, { searchIndexSnapshot = null } 
       content_hash = excluded.content_hash,
       updated_at = excluded.updated_at,
       last_indexed_at = excluded.last_indexed_at
-  `).run(
-    page.slug,
-    page.path,
-    page.type,
-    page.pageKind || 'canonical',
-    page.title,
-    page.summary,
-    JSON.stringify(page.frontmatter),
-    page.compiledTruth,
-    page.timeline,
-    page.bodyMarkdown,
-    page.bodyText,
-    page.contentHash,
-    updatedAt,
-    now,
-  );
+  `).run(page.slug, ...fields, now);
 
   const searchHash = searchIndexHash(page.contentHash, page.title, page.summary, page.compiledTruth, page.timeline, page.bodyText);
   if (searchIndexSnapshot?.get(page.slug) === searchHash) return;
@@ -827,7 +834,19 @@ async function resolvePageUpdatedAt(page, fallback) {
 }
 
 
-export async function replaceLinksForPage(db, slug, links, knownSlugs) {
+export function snapshotSqliteLinks(db) {
+  if (db.backend !== 'sqlite') return null;
+  const snapshot = new Map();
+  const raw = unwrapSqlite(db);
+  for (const row of raw.prepare('SELECT from_slug, to_slug, link_text, link_kind, is_resolved FROM links ORDER BY id').iterate()) {
+    const links = snapshot.get(row.from_slug) ?? [];
+    links.push([row.to_slug, row.link_text, row.link_kind, row.is_resolved]);
+    snapshot.set(row.from_slug, links);
+  }
+  return snapshot;
+}
+
+export async function replaceLinksForPage(db, slug, links, knownSlugs, { linkSnapshot = null } = {}) {
   if (db.backend === 'postgres') {
     await db.query('DELETE FROM links WHERE from_slug = $1', [slug]);
     for (const link of links) {
@@ -839,10 +858,18 @@ export async function replaceLinksForPage(db, slug, links, knownSlugs) {
     return;
   }
   const raw = unwrapSqlite(db);
-  raw.prepare('DELETE FROM links WHERE from_slug = ?').run(slug);
-  const insert = raw.prepare('INSERT INTO links (from_slug, to_slug, link_text, link_kind, is_resolved) VALUES (?, ?, ?, ?, ?)');
-  for (const link of links) {
-    insert.run(slug, link.toSlug, link.linkText, link.kind, knownSlugs.has(link.toSlug) ? 1 : 0);
+  const expected = links.map((link) => [link.toSlug, link.linkText, link.kind, knownSlugs.has(link.toSlug) ? 1 : 0]);
+  if (linkSnapshot && JSON.stringify(linkSnapshot.get(slug) ?? []) === JSON.stringify(expected)) return;
+  raw.exec('SAVEPOINT replace_page_links');
+  try {
+    raw.prepare('DELETE FROM links WHERE from_slug = ?').run(slug);
+    const insert = raw.prepare('INSERT INTO links (from_slug, to_slug, link_text, link_kind, is_resolved) VALUES (?, ?, ?, ?, ?)');
+    for (const link of expected) insert.run(slug, ...link);
+  } catch (error) {
+    raw.exec('ROLLBACK TO replace_page_links');
+    throw error;
+  } finally {
+    raw.exec('RELEASE replace_page_links');
   }
 }
 

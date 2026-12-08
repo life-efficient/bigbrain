@@ -990,7 +990,7 @@ async function writeMarkdown(brainHome, relativePath, content) {
   return fullPath;
 }
 
-test('sync preserves unchanged FTS rows, repairs missing text, and always rebuilds links', async () => {
+test('SQLite sync preserves unchanged page, search and link rows and repairs stale data', async () => {
   const fixture = await createFixture('bigbrain-fts-incremental-');
   let raw;
   try {
@@ -1001,9 +1001,25 @@ test('sync preserves unchanged FTS rows, repairs missing text, and always rebuil
     raw = new DatabaseSync(config.sqlitePath);
     raw.exec("UPDATE pages_fts SET rowid=9001 WHERE slug='people/alice'; UPDATE pages_fts SET rowid=9002 WHERE slug='people/bob'; DELETE FROM links");
     const rowid = () => raw.prepare("SELECT rowid FROM pages_fts WHERE slug='people/alice'").get().rowid;
+    const link = () => raw.prepare("SELECT id, is_resolved FROM links WHERE from_slug='people/alice' AND to_slug='people/bob'").get();
+    const indexedAt = () => raw.prepare("SELECT last_indexed_at FROM pages WHERE slug='people/alice'").get().last_indexed_at;
     await syncBrain({ config, apiKey: null });
     assert.equal(rowid(), 9001, 'unchanged FTS row must not be deleted/reinserted');
-    assert.equal(raw.prepare("SELECT count(*) AS n FROM links WHERE from_slug='people/alice' AND to_slug='people/bob'").get().n, 1, 'stale/parser-era links rebuilt even without content change');
+    assert.equal(link()?.is_resolved, 1, 'missing link is repaired even without a source change');
+    raw.exec("UPDATE pages SET last_indexed_at='2020-01-01T00:00:00.000Z' WHERE slug='people/alice'");
+    const linkId = link().id;
+    await syncBrain({ config, apiKey: null });
+    assert.equal(indexedAt(), '2020-01-01T00:00:00.000Z', 'unchanged page row must not be rewritten');
+    assert.equal(link().id, linkId, 'unchanged link must not be deleted/reinserted');
+    await fs.rm(path.join(fixture.brainHome, 'people/bob.md'));
+    await syncBrain({ config, apiKey: null });
+    assert.equal(link()?.is_resolved, 0, 'target removal is reflected without a source change');
+    await writeMarkdown(fixture.brainHome, 'people/bob.md', '# Bob');
+    await syncBrain({ config, apiKey: null });
+    assert.equal(link()?.is_resolved, 1, 'target creation is reflected without a source change');
+    raw.exec("UPDATE pages SET summary='Wrong parser result' WHERE slug='people/alice'");
+    await syncBrain({ config, apiKey: null });
+    assert.equal(raw.prepare("SELECT summary FROM pages WHERE slug='people/alice'").get().summary, 'Original summary');
     await writeMarkdown(fixture.brainHome, 'people/alice.md', '---\ntitle: Zephyra\nsummary: Quasar\ncustom: changed\n---\n# Alice\nNebula [[people/bob]]');
     await syncBrain({ config, apiKey: null });
     for (const query of ['Zephyra', 'Quasar', 'Nebula']) {
