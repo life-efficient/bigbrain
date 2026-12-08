@@ -459,36 +459,7 @@ async function semanticSearchLists({ db, config, queries, limit, apiKey }) {
       skippedReason: 'missing_api_key',
     };
   }
-  let pageEmbeddings = [];
-  if (db.backend === 'postgres') {
-    if (!await hasSearchablePageEmbeddings(db, config.openaiEmbeddingModel)) {
-      return {
-        lists: [],
-        skippedReason: 'no_embeddings',
-      };
-    }
-  } else {
-    const embeddings = await allEmbeddings(db);
-    const compatibleEmbeddings = embeddings.filter((row) => (
-      row.source_type === 'page'
-      && row.embedding_model === config.openaiEmbeddingModel
-      && (
-        (row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND
-          && row.embedding_key === FULL_DOCUMENT_EMBEDDING_KEY
-          && Number(row.payload_version) === FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION)
-        || (row.embedding_kind === LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND
-          && Number(row.payload_version) === LEGACY_COMPILED_TRUTH_EMBEDDING_PAYLOAD_VERSION)
-      )
-    ));
-    const pagesWithFullDocumentEmbeddings = new Set(compatibleEmbeddings
-      .filter((row) => row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND)
-      .map((row) => row.source_id));
-    pageEmbeddings = compatibleEmbeddings.filter((row) => (
-      row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND
-      || !pagesWithFullDocumentEmbeddings.has(row.source_id)
-    ));
-  }
-  if (db.backend !== 'postgres' && pageEmbeddings.length === 0) {
+  if (!await hasSearchablePageEmbeddings(db, config.openaiEmbeddingModel)) {
     return {
       lists: [],
       skippedReason: 'no_embeddings',
@@ -521,6 +492,29 @@ async function semanticSearchLists({ db, config, queries, limit, apiKey }) {
       skippedReason: null,
     };
   }
+
+  // Load SQLite's stored vectors only after the provider returns a query vector.
+  // A failed provider request can then fall back without reading the full index.
+  const embeddings = await allEmbeddings(db);
+  const compatibleEmbeddings = embeddings.filter((row) => (
+    row.source_type === 'page'
+    && row.embedding_model === config.openaiEmbeddingModel
+    && (
+      (row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND
+        && row.embedding_key === FULL_DOCUMENT_EMBEDDING_KEY
+        && Number(row.payload_version) === FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION)
+      || (row.embedding_kind === LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND
+        && Number(row.payload_version) === LEGACY_COMPILED_TRUTH_EMBEDDING_PAYLOAD_VERSION)
+    )
+  ));
+  const pagesWithFullDocumentEmbeddings = new Set(compatibleEmbeddings
+    .filter((row) => row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND)
+    .map((row) => row.source_id));
+  const pageEmbeddings = compatibleEmbeddings.filter((row) => (
+    row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND
+    || !pagesWithFullDocumentEmbeddings.has(row.source_id)
+  ));
+  if (pageEmbeddings.length === 0) return { lists: [], skippedReason: 'no_embeddings' };
 
   const metadataBySlug = new Map(
     (await getPagesBySlugs(db, [...new Set(pageEmbeddings.map((row) => row.source_id))])).map((row) => [row.slug, row]),

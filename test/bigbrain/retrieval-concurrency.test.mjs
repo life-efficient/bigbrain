@@ -116,3 +116,27 @@ test('semantic errors preserve keyword fallback and strict mode while draining k
     globalThis.fetch = originalFetch;
   }
 });
+
+test('SQLite keyword fallback does not read stored vectors when the provider rejects the request', async (t) => {
+  const db = {
+    backend: 'sqlite',
+    raw: {
+      prepare(sql) {
+        if (sql.includes('FROM embeddings') && sql.includes('LIMIT 1')) {
+          return { get: () => ({ present: 1 }) };
+        }
+        assert.doesNotMatch(sql, /FROM embeddings/);
+        return { all: () => sql.includes('pages_fts MATCH') ? [page] : [] };
+      },
+    },
+  };
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('embedding provider rejected the request');
+  });
+
+  const result = await searchBrain({ db, config, query: 'example', apiKey: 'mock-key' });
+
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(result.fused[0].slug, page.slug);
+  assert.match(result.warnings.join('\n'), /embedding provider rejected the request/);
+});
