@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import { z } from 'zod';
+import { repairVerificationPaths, verificationPathRepairInput } from './verification-path-repair.js';
 import { openRssLedger } from './rss-ledger.js';
 
 const text = z.string().trim().min(1).max(20000);
@@ -8,6 +9,7 @@ const instant = z.string().datetime({ offset: true });
 const lease = { url, leaseToken: text };
 const duration = z.number().int().min(1).max(86400).optional();
 const inputs = {
+  'repair-verification-paths': verificationPathRepairInput,
   status: z.strictObject({ feedId: text.optional(), url: url.optional(), outstandingOnly: z.boolean().optional(), limit: z.number().int().min(1).max(5000).optional(), offset: z.number().int().min(0).optional() }),
   'feed-upsert': z.strictObject({ feedId: text, feedUrl: url, title: text, provider: text.optional() }),
   discover: z.strictObject({ feedId: text, url, publishedAt: instant, title: text, channel: text }),
@@ -27,7 +29,7 @@ export function rssLedgerInputSchema() {
       input: { anyOf: Object.values(inputs).map(schema => {
         const { $schema, ...definition } = z.toJSONSchema(schema);
         return definition;
-      }), description: 'Operation-specific fields use the shared ledger camelCase contract. No file paths or database overrides.' },
+      }), description: 'Operation-specific fields use the shared ledger camelCase contract. No filesystem-root or database overrides.' },
     },
     required: ['operation', 'input'],
   };
@@ -46,6 +48,7 @@ export function callRssLedger(config, args) {
   const ledger = openRssLedger({ readOnly: operation === 'status' });
   if (!ledger) return { ok: true, operation, exists: false, feeds: [], posts: [], total: 0, nextOffset: null };
   try {
+    if (operation === 'repair-verification-paths') return { ok: true, operation, ...repairVerificationPaths(config, ledger, input) };
     const method = { 'feed-upsert': 'feedUpsert' }[operation] || operation;
     return { ok: true, operation, ...ledger[method](input) };
   } finally { ledger.close(); }
