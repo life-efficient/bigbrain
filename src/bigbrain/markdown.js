@@ -66,7 +66,7 @@ export function replaceTimelineSection(markdown, timelineBlock) {
 export function extractLinks(markdown, currentSlug) {
   const links = [];
   const currentDir = path.posix.dirname(currentSlug);
-  for (const match of markdown.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
+  for (const match of markdown.matchAll(/\[([^\]]+)\]\((<[^<>\n]*>(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^\n]*?\)))?|[^)]+)\)/g)) {
     const [, label, target] = match;
     const resolved = resolveLinkTarget(target, currentDir);
     if (!resolved) continue;
@@ -232,7 +232,12 @@ function stripMarkdown(value) {
 }
 
 function resolveLinkTarget(target, currentDir) {
-  const trimmed = target?.trim();
+  let trimmed = target?.trim();
+  // CommonMark angle-wrapped destinations may contain spaces or parentheses.
+  // Unwrap before scheme/anchor classification, retaining optional link titles
+  // only in targetRaw, never as part of an internal path.
+  const angleDestination = trimmed?.match(/^<([^<>\n]*)>(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^\n]*\)))?$/);
+  if (angleDestination) trimmed = angleDestination[1];
   if (!trimmed || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(trimmed)) return null;
   const withoutAnchor = trimmed.split('#')[0].trim();
   if (!withoutAnchor) return null;

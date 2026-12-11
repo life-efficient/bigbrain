@@ -20,3 +20,28 @@ test('external URI schemes and network references never become Brain links', () 
   }
   assert.equal(resolveMarkdownLink('people/kaz-hussain', '../projects/example.md'), 'projects/example');
 });
+
+
+test('angle-wrapped external destinations stay external including parentheses and titles', () => {
+  for (const target of [
+    '<https://example.com/report_(2026)>',
+    '<https://example.com/page> "A title"',
+    "<mailto:person@example.com> 'Contact'",
+    '<custom+app.v1:record>', '<//example.com/page>', '<#section>',
+  ]) {
+    assert.equal(resolveMarkdownLink('articles/example', target), null);
+    assert.deepEqual(extractLinks(`[Source](${target})`, 'articles/example'), []);
+  }
+});
+
+test('angle-wrapped internal links retain genuine targets and raw destination syntax', () => {
+  const target = '<../projects/Plan (2026).md#notes> "Plan title"';
+  assert.deepEqual(extractLinks(`[Plan](${target}) [Missing](<../people/missing.md>)`, 'articles/example'), [
+    { linkText: 'Plan', targetRaw: target, toSlug: 'projects/Plan (2026)', kind: 'markdown' },
+    { linkText: 'Missing', targetRaw: '<../people/missing.md>', toSlug: 'people/missing', kind: 'markdown' },
+  ]);
+  assert.equal(resolveMarkdownLink('articles/example', '<../projects/caf%C3%A9.md>'), 'projects/café');
+  assert.deepEqual(extractLinks('[PDF](<./raw/Report (2026).pdf>)', 'articles/example'), [
+    { linkText: 'PDF', targetRaw: '<./raw/Report (2026).pdf>', toSlug: 'articles/raw/Report (2026).pdf', kind: 'asset' },
+  ]);
+});
