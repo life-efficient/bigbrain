@@ -12,7 +12,7 @@ For a proposed introduction, reconstruction requires named parties, a defined pa
 
 For a genuinely disconnected page, search its title, aliases, source IDs, named entities, and substantive references. Add a concise link at the point of relevance only when existing evidence establishes the relationship, preferably from an already relevant canonical page. Record ambiguous candidates rather than inventing facts or attaching every page to a catch-all hub. Do not add reciprocal links automatically.
 
-Treat correctly encoded spaces and external URI schemes rejected by the parser as product limitations. Do not distort valid Markdown just to reduce health counts. Keep original missing source IDs available when no canonical source exists.
+Treat correctly encoded spaces, angle-wrapped destinations such as `[source](<https://example.com/report_(2026)>)`, and external URI schemes rejected by the parser as runtime defects. When a new finding cluster shares syntax, reproduce extraction from unchanged source bytes, repair the parser with regression coverage that preserves genuine internal links, and coordinate reload of the owning service before the final sync. A fresh CLI parser alone does not update an already running MCP service; its next write can restore false findings. Verify live health and unchanged affected source bytes after reload. Defer reload while active writers or pending calls prevent coordination. Do not distort valid Markdown just to reduce health counts. Keep original missing source IDs available when no canonical source exists.
 
 ## Required collection validators
 
