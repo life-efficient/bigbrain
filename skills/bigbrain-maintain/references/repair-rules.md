@@ -50,7 +50,7 @@ A stale executable path may be repaired only after verifying the owning launcher
 
 Before retry or drain, inspect the current listener state as well as source evidence, worker ownership and eligible queue. Never automatically enable a paused or inactive listener. If the exact source already has a supported verified ignored outcome, no active owner, and no content work remains, reconcile that exact delivery through supported `events/discard` with the evidence and reason; record its transport-payload retention behavior. Do not discard incomplete, ambiguous or merely old sources.
 
-Retry only after removing the cause and establishing idempotency or reading back the original write. Discard only a demonstrably duplicate, obsolete, or intentionally ignored delivery. Never bulk-release quarantines or bypass source eligibility and approval requirements. After an authorized retry/discard, drain through the supported command and recheck health. Record each unresolved delivery with one specific next action.
+Retry only after removing the cause and establishing idempotency or reading back the original write. Discard only a demonstrably duplicate, obsolete, or intentionally ignored delivery. Never bulk-release quarantines or bypass source eligibility and approval requirements. After an authorized retry, drain only the independently verified isolated eligible delivery through the supported command and recheck health. After a discard, recheck the exact delivery and health without draining unrelated work. Record each unresolved delivery with one specific next action.
 
 ### Retained source verification after artifact relocation
 
