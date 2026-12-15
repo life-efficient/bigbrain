@@ -624,8 +624,10 @@ async function handleDb(args, global) {
   if (subcommand === 'migrate' && args[1] === 'sqlite-to-postgres') {
     const config = await loadRuntimeConfig(global);
     const { migrateSqliteToPostgres } = await import('./postgres-migrate.js');
-    const report = await migrateSqliteToPostgres(config);
-    output(global, report, `Migrated ${report.pages} page(s), ${report.links} link(s), and ${report.embeddings} embedding record(s) to Postgres.`);
+    const dryRun = args.includes('--dry-run');
+    if (dryRun && args.includes('--replace')) throw new Error('Choose either --dry-run or --replace.');
+    const report = await migrateSqliteToPostgres(config, { dryRun, replace: argValue(args, '--replace') });
+    output(global, report, dryRun ? JSON.stringify(report, null, 2) : `Migrated ${report.pages} page(s), ${report.links} link(s), and ${report.embeddings} embedding record(s) to Postgres.`);
     return;
   }
   throw new Error('db requires "doctor" or "migrate sqlite-to-postgres".');
@@ -1060,7 +1062,7 @@ Commands:
   migrate <source-dir>
   migrate timeline [--dry-run|--apply] [--limit N] [--path SLUG] [--type TYPE]
   db doctor
-  db migrate sqlite-to-postgres
+  db migrate sqlite-to-postgres [--dry-run|--replace TOKEN]
   schema
   file <path-or-description>
   tasks [--assignee people/name]
