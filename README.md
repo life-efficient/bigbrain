@@ -75,7 +75,7 @@ BigBrain has two primary elements:
 | | Storage | Retrieval |
 | --- | --- | --- |
 | Purpose | Keep durable, inspectable knowledge | Find the right context when an agent needs it |
-| Canonical layer | Markdown files, optionally backed by Git | Complete page payloads returned as sources, excluding operational frontmatter |
+| Canonical layer | Markdown files, optionally backed by Git | Complete Markdown available through read, with operational frontmatter excluded from search evidence |
 | Runtime layer | SQLite locally or Postgres on a server | Lexical search, embeddings, ranking, and bounded page context |
 | Core principle | The database is not the authored source of truth | Search remains useful even when AI-powered stages are unavailable |
 
@@ -170,8 +170,10 @@ BigBrain retrieves evidence; the calling agent harness generates answers:
 - `get` directly reads a known canonical page.
 - `links` and `backlinks` inspect explicit relationships in the indexed graph.
 - `search` returns ranked source metadata and `retrieval_context` containing
-  complete page payloads within a shared byte budget. The harness uses that
-  context to answer with source-slug citations and identify missing evidence.
+  complete pages or labeled passages within a shared byte budget. Cite the
+  source slug and check what was supplied before drawing conclusions. The MCP
+  text response puts evidence first. Use `explain: true` for ranking diagnostics.
+  The full structured result remains available in both cases.
 - `query` is a deprecated retrieval alias with `answer: null`,
   `preferred_sources`, `search`, and `warnings`. Its context is at
   `search.retrieval_context`. It remains callable for compatibility but is not
@@ -208,38 +210,56 @@ For each request, BigBrain currently:
    Fewer than two fitting pages skips the model call. Failure or incomplete
    scores preserve the original order; `reranking` reports status and coverage.
 9. **Returns ranked sources** with snippets and optional score explanations.
-10. **Supplies complete page payloads in `retrieval_context.context`** as a
-    contiguous ranked prefix within `search_context_max_bytes`. Pages are never
-    partially truncated to fit. Full page content appears only in that context,
-    not again in lexical, semantic, fused, or explanation diagnostics.
+10. **Packs evidence into `retrieval_context.context`**. If whole pages exceed
+    the byte budget, search reserves a matching passage for each source where
+    possible. It then expands results to complete pages in rank order with
+    the space left. A page that cannot fit does not block later sources.
+    `retrieval_context.passages` identifies which results are excerpts.
 
 Each fused result includes a page ID and revision. For a semantic match,
 pass its slug as `path`, its `embedding_key` as `passage_key` and its
 `revision` as `expected_revision` to the MCP `read` tool. This returns the
 matching passage even when the parent exceeds the context budget. A changed
-revision requests a new search. Omit the passage key for the full page.
+revision requests a new search. To read the full Markdown including frontmatter,
+omit the passage key and use `format: "markdown"` with the same `expected_revision`.
+The default structured view also includes parsed fields. Before updating a page,
+read its full contents and use the revision as the write precondition.
+
+SQLite keeps up to 256 MiB of decoded vectors in memory for one database and
+model at a time. The local MCP server warms that cache after listening. Every
+search checks indexed revisions and only reads passage text for winning matches.
+A fresh process or an index larger than this cache may take longer.
 
 Run `bigbrain sync --no-ai --json` to update the local index and inspect
 `embedding_plan` without calling a provider. The plan reports input counts by
 kind and total UTF-8 bytes. An ordinary sync with an API key may incur charges.
-Sync skips the entire embedding batch when it exceeds either
+Automatic sync skips the entire embedding batch when it exceeds either
 `max_embedding_pages_per_sync` (default 1,000) or
 `max_embedding_inputs_per_sync` (default 4,000). Existing compatible vectors
 are reused. See [indexing details](src/bigbrain/README.md#hierarchical-indexing).
 
+Check `bigbrain sync --status --json` or MCP `about.last_full_sync` for the
+latest full scan. A partial scan reports the remaining work and reason. For
+a large backlog, `bigbrain sync --batch --json` or MCP `maintenance/sync` with
+`embedding_mode: "batch"` runs one bounded slice. Each validated provider
+response is checkpointed, so a retry can resume within a long page. A quota
+failure stops the run. Check billing before retrying.
+
 Semantic retrieval, reranking, and query expansion require
 `OPENAI_API_KEY`. When those stages are unavailable, BigBrain degrades to
-lexical retrieval and reports what was skipped instead of silently guessing.
+lexical retrieval and reports what was skipped. When both branches are empty
+and a query has 3 to 10 distinct search terms, BigBrain tries pages containing
+at least two of those terms and flags partial matches for verification.
 
 `retrieval_context` contains `context`, `max_bytes`, `used_bytes`,
-`included_pages`, `omitted_pages`, and `stop_reason`. The default budget is
+`included_pages`, `passages`, `omitted_pages`, and `stop_reason`. The default budget is
 `65536` UTF-8 bytes, including source labels and separators. Configure it with
 `search_context_max_bytes` or `BIGBRAIN_SEARCH_CONTEXT_MAX_BYTES`; legacy
 `answer_context_max_bytes` and `BIGBRAIN_ANSWER_CONTEXT_MAX_BYTES` remain
 fallbacks. This bounds the context string, not the entire response or the
-harness's token window. If the next ranked page is missing or does not fit,
-the prefix stops and remaining pages are reported as omitted. The harness can
-narrow the search or read an omitted source directly when more evidence is needed.
+harness's token window. Read an omitted source directly when more evidence
+is needed. A passage can establish a specific fact, but it may omit surrounding
+qualifications or newer timeline entries.
 
 ### Search modes
 
