@@ -482,6 +482,8 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
     try { return await executeDealsMcpTool(name, config, db, args, { actor, provenance: args.provenance, commitMessage: args.commit_message, gitBackupEnabled }, toolJson); }
     finally { await db.close?.(); }
   }
+  const finishPage = (page, result = page, changedPaths = [page.path]) =>
+    finishPageWrite({ config, page, result, changedPaths, args, gitBackupEnabled, actor });
   switch (name) {
     case 'me':
       return toolJson(await toolMe(config, actor, authConfig));
@@ -786,9 +788,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         timelineEntry: timelineForMutation(args, actor),
         timelineSignificance: args.significance,
       });
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      await recordWriteProvenance(config, result.path, { ...args.provenance, significance: args.significance }, args.commit_message);
-      return toolJson({ ...result, page_health: await quickPageHealthCheck({ config, pagePath: result.path }) });
+      return finishPage(result.page, result);
     }
     case 'people/contact_channels/remove':
     case 'people_contact_channels_remove': {
@@ -799,9 +799,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         timelineEntry: timelineForMutation(args, actor),
         timelineSignificance: args.significance,
       });
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      await recordWriteProvenance(config, result.path, { ...args.provenance, significance: args.significance }, args.commit_message);
-      return toolJson({ ...result, page_health: await quickPageHealthCheck({ config, pagePath: result.path }) });
+      return finishPage(result.page, result);
     }
     case 'get_page_visibility': {
       const page = await readBrainPage({ config, pagePath: args.path });
@@ -876,9 +874,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         domains: args.domains,
         images: args.images,
       });
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      await recordWriteProvenance(config, args.path, { ...args.provenance, significance: args.significance }, args.commit_message);
-      return toolJson({ ...page, page_health: await quickPageHealthCheck({ config, pagePath: page.path }) });
+      return finishPage(page);
     }
     case 'create_raw_file_with_page': {
       const result = await createRawFileWithPage({
@@ -894,9 +890,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         domains: args.domains,
         frontmatter: args.frontmatter || {},
       });
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      await recordWriteProvenance(config, args.page_path || args.raw_path, args.provenance, args.commit_message);
-      return toolJson({ ...result, page_health: await quickPageHealthCheck({ config, pagePath: result.page.path }) });
+      return finishPage(result.page, result);
     }
     case 'capture_article': {
       const capture = await fetchArticleCapture(args.article_url);
@@ -926,9 +920,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
           domains: args.domains,
           images: articleImages.map(({ path: imagePath, alt_text, source }) => ({ path: imagePath, alt_text, source })),
         });
-        await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-        await recordWriteProvenance(config, page.path, args.provenance, args.commit_message);
-        return toolJson({ page, raw_file: rawFile, capture: { status: 'full', word_count: capture.word_count }, page_health: await quickPageHealthCheck({ config, pagePath: page.path }) });
+        return finishPage(page, { page, raw_file: rawFile, capture: { status: 'full', word_count: capture.word_count } });
       } catch (error) {
         await deleteRawFile({ config, rawPath }).catch(() => {});
         await Promise.all(articleImages.map(({ path: imagePath }) => deleteRawFile({ config, rawPath: imagePath }).catch(() => {})));
@@ -950,9 +942,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
             images: articleImages.map(({ path: imagePath, alt_text, source }) => ({ path: imagePath, alt_text, source })),
           },
         });
-        await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-        await recordWriteProvenance(config, page.path, args.provenance, args.commit_message);
-        return toolJson({ page, capture: { status: 'full', word_count: capture.word_count, image_count: articleImages.length }, page_health: await quickPageHealthCheck({ config, pagePath }) });
+        return finishPage(page, { page, capture: { status: 'full', word_count: capture.word_count, image_count: articleImages.length } });
       } catch (error) {
         await Promise.all(articleImages.map(({ path: imagePath }) => deleteRawFile({ config, rawPath: imagePath }).catch(() => {})));
         throw error;
@@ -992,8 +982,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         title: args.title,
         timelineEntry: timelineForMutation(args, actor),
       });
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      return toolJson(page);
+      return finishPage(page, page, [page.previous_path, page.path, ...page.changed_pages]);
     }
     case 'update_page': {
       const page = await updateBrainPage({
@@ -1006,9 +995,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         timelineSignificance: args.significance,
         frontmatterValues: updatePageFrontmatterValues(args),
       });
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      await recordWriteProvenance(config, args.path, { ...args.provenance, significance: args.significance }, args.commit_message);
-      return toolJson({ ...page, page_health: await quickPageHealthCheck({ config, pagePath: page.path }) });
+      return finishPage(page);
     }
     case 'attach_page_images': {
       const page = await updateBrainPageImages({
@@ -1020,9 +1007,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         timelineEntry: timelineForMutation(args, actor),
         timelineSignificance: args.significance,
       });
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      await recordWriteProvenance(config, args.path, { ...args.provenance, significance: args.significance }, args.commit_message);
-      return toolJson({ ...page, page_health: await quickPageHealthCheck({ config, pagePath: page.path }) });
+      return finishPage(page);
     }
     case 'set_page_visibility': {
       const visibility = normalizePageVisibility(args.visibility);
@@ -1034,8 +1019,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         publicRawFiles: args.public_raw_files,
         timelineEntry: timelineForMutation(args, actor, `Visibility set to ${visibility}.`),
       });
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      return toolJson(pageVisibilityToolResponse(page, config, authConfig));
+      return finishPage(page, pageVisibilityToolResponse(page, config, authConfig));
     }
     case 'groups_upsert': {
       const db = await openDatabase(config);
@@ -1330,6 +1314,38 @@ function absolutePublicUrl(authConfig, publicUrlPath) {
   const origin = (authConfig?.publicUrl || authConfig?.runtimePublicUrl || '').replace(/\/+$/, '');
   if (!origin) return publicUrlPath;
   return new URL(publicUrlPath, origin).toString();
+}
+
+// Once the canonical content exists, a maintenance failure is a pending
+// step. In particular it must never trigger cleanup of an article's raw files.
+async function finishPageWrite({ config, page, result, changedPaths, args, gitBackupEnabled, actor }) {
+  const receipt = {
+    status: 'saved', saved_revision: page.revision, provenance: 'pending',
+    index: 'pending', embeddings: 'pending', backup: 'disabled',
+  };
+  try {
+    await recordWriteProvenance(config, page.path, { ...args.provenance, significance: args.significance }, args.commit_message);
+    receipt.provenance = 'complete';
+  } catch {
+    console.warn('BigBrain saved a page but could not record its provenance.');
+  }
+  try {
+    const report = await syncBrain({ config, changedPaths });
+    receipt.index = 'complete';
+    receipt.embeddings = report.outstanding_work.pages_needing_embeddings ? 'pending' : 'complete';
+  } catch {
+    console.warn('BigBrain page indexing deferred. Run sync to retry.');
+  }
+  if (gitBackupEnabled && canRunGitBackup(actor)) {
+    try {
+      await backupGitChanges(config, args.commit_message);
+      receipt.backup = 'complete';
+    } catch {
+      receipt.backup = 'pending';
+    }
+  }
+  const page_health = await quickPageHealthCheck({ config, pagePath: page.path }).catch(() => ({ ok: false, error: 'Page check unavailable.' }));
+  return toolJson({ ...result, receipt, page_health });
 }
 
 export async function postWriteMaintenance(config, gitBackupEnabled, actor, commitMessage) {

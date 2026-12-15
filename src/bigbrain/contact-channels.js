@@ -62,6 +62,7 @@ export async function upsertContactChannel({
   const updatedPage = await updateBrainPage({
     config,
     pagePath: page.path,
+    expectedRevision: page.revision,
     timelineEntry,
     timelineSignificance,
     frontmatterValues: { [CONTACT_CHANNEL_KEY]: nextChannels },
@@ -90,6 +91,7 @@ export async function removeContactChannel({
   const updatedPage = await updateBrainPage({
     config,
     pagePath: page.path,
+    expectedRevision: page.revision,
     timelineEntry,
     timelineSignificance,
     frontmatterValues: { [CONTACT_CHANNEL_KEY]: nextChannels },

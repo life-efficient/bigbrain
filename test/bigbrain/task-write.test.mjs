@@ -73,3 +73,25 @@ test('concurrent duplicate requests yield a single revision', async (t) => {
   assert.equal(results[0].revision, results[1].revision);
   assert.equal(results.filter((result) => result.receipt.replayed).length, 1);
 });
+
+test('a missing embedding can be retried without duplicating a successful lexical write', async (t) => {
+  const options = await fixture(t);
+  const first = await runTaskWrite({ ...options, index: async () => ({ outstanding_work: { pages_needing_embeddings: 1 } }) });
+  assert.equal(first.receipt.index, 'complete');
+  assert.equal(first.receipt.embeddings, 'pending');
+  const second = await runTaskWrite({ ...options, apply: () => assert.fail('duplicate task update') });
+  assert.equal(second.receipt.embeddings, 'complete');
+  assert.equal(second.revision, first.revision);
+});
+
+test('a repeated implicit write cannot silently report success after a different revision', async (t) => {
+  const options = await fixture(t);
+  delete options.args.expected_revision;
+  delete options.args.operation_id;
+  await runTaskWrite(options);
+  await updateTaskPage({ config: options.config, db: options.db, path: options.args.path, title: 'Later', timelineEntry: 'Later change.', timelineProvenance: options.args.provenance });
+  await assert.rejects(runTaskWrite(options), /new operation_id/);
+  const next = await runTaskWrite({ ...options, args: { ...options.args, operation_id: 'intentional-repeat' } });
+  assert.equal(next.title, 'Revised');
+  assert.equal(next.receipt.replayed, false);
+});

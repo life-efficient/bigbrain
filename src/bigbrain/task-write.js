@@ -63,6 +63,12 @@ export async function runTaskWrite({ config, db, actor, name, args, apply, read,
       if (revision === state.after) state.status = 'saved';
       else if (revision !== state.before) throw conflict('Task changed after an interrupted write. Review its history before retrying.');
     }
+    // A repeated legacy request after another change is ambiguous. Never
+    // silently pretend an earlier task state has just been applied.
+    if (state?.status === 'saved' && !requested && !args.expected_revision
+      && await currentRevision(config, state.path) !== state.after) {
+      throw conflict('This change was already saved and the task has since changed. Read the task and use a new operation_id for a new edit.');
+    }
     const replayed = state?.status === 'saved';
     let task;
     if (!replayed) {
@@ -105,14 +111,18 @@ export async function runTaskWrite({ config, db, actor, name, args, apply, read,
       ...args.provenance, path: state.path, commit_message: args.commit_message,
       received_at: args.provenance.received_at || state.created_at,
     }));
-    await attempt('index', () => index(state.path));
+    if (state.embeddings === 'pending') state.index = 'pending';
+    await attempt('index', async () => {
+      const result = await index(state.path);
+      state.embeddings = result?.outstanding_work?.pages_needing_embeddings ? 'pending' : 'complete';
+    });
     await attempt('backup', backup);
     if (!task) task = await read(state.path).catch(() => null);
     return {
       ...(task || { path: state.path }),
       receipt: {
         operation_id: id, saved_revision: state.after, status: 'saved', replayed,
-        provenance: state.provenance, index: state.index, backup: state.backup,
+        provenance: state.provenance, index: state.index, embeddings: state.embeddings || 'pending', backup: state.backup,
         ...(!persisted ? { journal: 'pending' } : {}),
       },
     };
