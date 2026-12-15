@@ -7,6 +7,7 @@ import { initializeBrainHome, loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { metricGlossary } from './eval-metrics.js';
 import {
+  DEFAULT_RANKING_POLICY,
   RANKING_EXPERIMENT_POLICIES,
   RETRIEVAL_ABLATION_ARMS,
   normalizeRankingExperimentPolicy,
@@ -239,7 +240,7 @@ export async function maybeLoadDefaultPrivateRetrievalEvalCases(env = process.en
 export async function runRetrievalEval({
   mode = DEFAULT_MODE,
   arm = null,
-  rankingPolicy = 'baseline',
+  rankingPolicy = DEFAULT_RANKING_POLICY,
   limit = DEFAULT_LIMIT,
   apiKey = null,
   cases = FIXTURE_CASES,
@@ -286,7 +287,7 @@ export async function runRetrievalEvalOnConfig({
   config,
   mode = DEFAULT_MODE,
   arm = null,
-  rankingPolicy = 'baseline',
+  rankingPolicy = DEFAULT_RANKING_POLICY,
   limit = DEFAULT_LIMIT,
   apiKey = null,
   cases,
@@ -384,6 +385,8 @@ export async function exportRetrievalEvalBaseline({
     distractor_slugs: result.distractor_slugs,
     required_source_groups: result.required_source_groups,
     result_slugs: result.result_slugs,
+    context_expected: result.context_expected,
+    ranking_policy: report.ranking_policy,
     top_slug: result.top_slug,
     latency_ms: result.latency_ms,
   }));
@@ -430,28 +433,31 @@ export async function replayRetrievalEvalBaseline({
   const currentById = new Map(current.results.map((result) => [result.id, result]));
   const comparisons = baseline.map((row) => {
     const result = currentById.get(row.case_id);
-    const baselineSlugs = row.result_slugs ?? [];
+    const baselineSlugs = redact ? (row.result_slugs ?? []).map(redactSlug) : row.result_slugs ?? [];
+    const baselineTop = (redact ? redactSlug(row.top_slug) : row.top_slug) ?? baselineSlugs[0] ?? null;
     const currentSlugs = result?.result_slugs ?? [];
     const k = Math.min(DEFAULT_REPLAY_K, Math.max(baselineSlugs.length, currentSlugs.length, DEFAULT_REPLAY_K));
     return {
       case_id: row.case_id,
       family: row.family ?? 'default',
-      baseline_top_slug: row.top_slug ?? baselineSlugs[0] ?? null,
+      baseline_top_slug: baselineTop,
+      baseline_context_expected: row.context_expected ?? null,
+      current_context_expected: result?.context_expected ?? null,
       current_top_slug: result?.top_slug ?? null,
-      top1_stable: (row.top_slug ?? baselineSlugs[0] ?? null) === (result?.top_slug ?? null),
+      top1_stable: baselineTop === (result?.top_slug ?? null),
       jaccard_at_k: jaccardAtK(baselineSlugs, currentSlugs, k),
       baseline_latency_ms: row.latency_ms ?? null,
       current_latency_ms: result?.latency_ms ?? null,
       latency_delta_ms: Number.isFinite(row.latency_ms) && Number.isFinite(result?.latency_ms)
         ? result.latency_ms - row.latency_ms
         : null,
-      moved: (row.top_slug ?? baselineSlugs[0] ?? null) !== (result?.top_slug ?? null),
+      moved: baselineTop !== (result?.top_slug ?? null),
     };
   });
   const latencyDeltas = comparisons.map((row) => row.latency_delta_ms).filter(Number.isFinite);
   return {
     schema_version: 1,
-    baseline_path: path.resolve(baselinePath),
+    baseline_path: redact ? null : path.resolve(baselinePath),
     mode: effectiveMode,
     arm: effectiveArm,
     limit: effectiveLimit,
@@ -740,6 +746,8 @@ export function renderRetrievalEvalText(report) {
     `Hit@3: ${report.metrics.hit_at_3}/${report.case_count} (${formatPct(report.metrics.hit_at_3_rate)})`,
     `Hit@5: ${report.metrics.hit_at_5}/${report.case_count} (${formatPct(report.metrics.hit_at_5_rate)})`,
     `MRR: ${formatNumber(report.metrics.mrr)}`,
+    `Context: ${report.metrics.context_full_count} complete expected sources, ${report.metrics.context_passage_count} expected excerpts, ${report.metrics.context_empty_count} empty across ${report.metrics.context_case_count} assessed cases`,
+    `Evidence checks: ${report.metrics.evidence_case_count ? formatPct(report.metrics.evidence_pass_rate) : 'n/a'} (${report.metrics.evidence_case_count} labeled cases)`,
     `Recall@k: ${formatPct(report.metrics.recall_at_k)}`,
     `Negative clean: ${report.metrics.negative_case_count ? `${report.metrics.negative_clean}/${report.metrics.negative_case_count} (${formatPct(report.metrics.negative_clean_rate)})` : 'n/a'}`,
     `Gates: ${report.gates.passed ? 'PASS' : 'FAIL'} (${report.gates.failures.length} failure(s), ${report.gates.warnings.length} warning(s))`,
@@ -801,6 +809,47 @@ export function renderRetrievalCompareText(report, { markdown = false } = {}) {
   ].join('\n');
 }
 
+// Rank-only records cannot tell us what the AI actually received. Evaluate
+// literal evidence in the delivered context only, never in diagnostic snippets.
+function scoreContext(testCase, context) {
+  const observed = typeof context?.context === 'string' && Array.isArray(context.included_pages);
+  const text = observed ? normalizeEvidence(context.context) : '';
+  const included = new Set(text ? context.included_pages : []);
+  const expected = included.has(testCase.expected_slug);
+  const excerpt = context?.passages?.some(p => p.slug === testCase.expected_slug);
+  const required = testCase.required_evidence ?? [];
+  const forbidden = testCase.forbidden_evidence ?? [];
+  const groups = testCase.required_source_groups;
+  const supporting = testCase.supporting_slugs;
+  const missing = required.filter(label => !text.includes(label)).length;
+  const violations = forbidden.filter(label => text.includes(label)).length;
+  const requiredSources = groups.filter(group => group.some(slug => included.has(slug))).length;
+  return {
+    context_expected: observed ? expected : null,
+    context_expected_kind: expected ? (excerpt ? 'passage' : 'full') : null,
+    context_empty: observed ? !text : null,
+    context_supporting_recall: observed && supporting.length
+      ? supporting.filter(slug => included.has(slug)).length / supporting.length : null,
+    context_source_group_recall: observed && groups.length ? requiredSources / groups.length : null,
+    evidence_missing: observed && required.length ? missing : null,
+    evidence_violations: observed && forbidden.length ? violations : null,
+    evidence_passed: observed && (required.length || forbidden.length)
+      ? expected && !missing && !violations && requiredSources === groups.length : null,
+  };
+}
+
+function normalizeEvidence(text) {
+  return text.normalize('NFC').trim().toLowerCase().replace(/\s+/gu, ' ');
+}
+
+function evidenceLabels(value, field) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some(label => typeof label !== 'string' || !label.trim())) {
+    throw new Error(field + ' must be an array of nonempty strings.');
+  }
+  return [...new Set(value.map(normalizeEvidence))];
+}
+
 export function scoreRetrievalEvalCase({ testCase, search, latencyMs, redact = false }) {
   const slugs = search.fused.map((row) => row.slug);
   const relevantSlugs = testCase.relevant_slugs.length ? testCase.relevant_slugs : [testCase.expected_slug].filter(Boolean);
@@ -831,6 +880,7 @@ export function scoreRetrievalEvalCase({ testCase, search, latencyMs, redact = f
     : null;
   const sourceGroupsSatisfied = requiredSourceGroupRecall === null || requiredSourceGroupRecall === 1;
   const query = redact ? null : testCase.query;
+  const context = scoreContext(testCase, search.retrieval_context);
   return {
     id: testCase.id,
     family: testCase.family,
@@ -870,17 +920,18 @@ export function scoreRetrievalEvalCase({ testCase, search, latencyMs, redact = f
     expected_outranks_distractors: expectedOutranksDistractors,
     required_source_group_recall: requiredSourceGroupRecall,
     negative_clean: negativeClean,
-    passed: bestRank >= 0 && negativeClean !== false && sourceGroupsSatisfied,
+    ...context,
+    passed: bestRank >= 0 && negativeClean !== false && sourceGroupsSatisfied && context.evidence_passed !== false,
     result_slugs: redact ? slugs.map(redactSlug) : slugs,
     latency_ms: latencyMs,
-    warnings: search.warnings,
+    warnings: redact ? (search.warnings ?? []).map(() => 'Search warning (redacted)') : search.warnings,
   };
 }
 
 function buildEvalReport({
   mode,
   arm = null,
-  rankingPolicy = 'baseline',
+  rankingPolicy = DEFAULT_RANKING_POLICY,
   limit,
   results,
   caseSource = 'fixture',
@@ -917,6 +968,12 @@ function buildEvalReport({
 }
 
 export function summarizeRetrievalEvalResults(results) {
+  const observed = results.filter(row => typeof row.context_expected === 'boolean');
+  const evidence = observed.filter(row => typeof row.evidence_passed === 'boolean');
+  const optionalMean = key => {
+    const values = observed.map(row => row[key]).filter(Number.isFinite);
+    return values.length ? mean(values) : null;
+  };
   const hitAt1 = results.filter((result) => result.hit_at_1).length;
   const hitAt3 = results.filter((result) => result.hit_at_3).length;
   const hitAt5 = results.filter((result) => result.hit_at_5).length;
@@ -931,6 +988,16 @@ export function summarizeRetrievalEvalResults(results) {
   const expectedHitAt3 = results.filter((result) => result.expected_hit_at_3).length;
   const expectedHitAt5 = results.filter((result) => result.expected_hit_at_5).length;
   return {
+    context_case_count: observed.length,
+    context_expected_rate: observed.length ? rate(observed, row => row.context_expected) : null,
+    context_empty_count: observed.filter(row => row.context_empty).length,
+    context_empty_rate: observed.length ? rate(observed, row => row.context_empty) : null,
+    context_passage_count: observed.filter(row => row.context_expected_kind === 'passage').length,
+    context_full_count: observed.filter(row => row.context_expected_kind === 'full').length,
+    context_supporting_recall: optionalMean('context_supporting_recall'),
+    context_source_group_recall: optionalMean('context_source_group_recall'),
+    evidence_case_count: evidence.length,
+    evidence_pass_rate: evidence.length ? rate(evidence, row => row.evidence_passed) : null,
     hit_at_1: hitAt1,
     hit_at_1_rate: rate(results, (result) => result.hit_at_1),
     hit_at_3: hitAt3,
@@ -997,6 +1064,11 @@ function summarizeFamilies(results) {
 
 function evaluateGates({ familyMetrics, failOnRegression }) {
   const hardFailures = gateFailures(familyMetrics, DEFAULT_GATES);
+  for (const [family, metrics] of Object.entries(familyMetrics)) {
+    if (metrics.evidence_case_count && metrics.evidence_pass_rate < 1) {
+      hardFailures.push({ family, metric: 'evidence_pass_rate', expected: 1, actual: metrics.evidence_pass_rate });
+    }
+  }
   const softFailures = gateFailures(familyMetrics, SOFT_GATES);
   const promotedSoftFailures = failOnRegression ? softFailures : [];
   return {
@@ -1051,6 +1123,11 @@ export function validateRetrievalEvalCases(cases) {
     assertDisjointCaseLabels(id, 'supporting', supportingSlugs, 'forbidden', forbiddenSlugs);
     assertDisjointCaseLabels(id, 'distractor', distractorSlugs, 'forbidden', forbiddenSlugs);
     const requiredSourceGroups = slugGroups(testCase.required_source_groups, id);
+    const required = evidenceLabels(testCase.required_evidence, 'required_evidence');
+    const forbidden = evidenceLabels(testCase.forbidden_evidence, 'forbidden_evidence');
+    if (required.some(label => forbidden.some(banned => label.includes(banned)))) {
+      throw new Error('Required evidence contains forbidden evidence.');
+    }
     const family = optionalCaseString(testCase.family) || 'default';
     return {
       id,
@@ -1063,6 +1140,8 @@ export function validateRetrievalEvalCases(cases) {
       supporting_slugs: supportingSlugs,
       distractor_slugs: distractorSlugs,
       required_source_groups: requiredSourceGroups,
+      required_evidence: required,
+      forbidden_evidence: forbidden,
       notes: optionalCaseString(testCase.notes) || null,
       metadata: testCase.metadata && typeof testCase.metadata === 'object' ? testCase.metadata : {},
     };
