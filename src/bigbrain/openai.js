@@ -7,8 +7,19 @@ export async function embedTexts(texts, model, apiKey) {
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({ model, input: texts }),
+    signal: AbortSignal.timeout(60_000),
+  }).catch(cause => {
+    throw Object.assign(new Error('OpenAI embedding request unavailable.', { cause }), { stopEmbeddingRun: true });
   });
-  if (!response.ok) throw new Error(`OpenAI embeddings failed: ${response.status} ${await response.text()}`);
+  if (!response.ok) {
+    // Provider bodies can echo credentials or page data. Surface only the
+    // status and recognizable quota condition in sync reports and logs.
+    const { status } = response;
+    const insufficient = status === 429 && (await response.json().catch(() => null))?.error?.code === 'insufficient_quota';
+    throw Object.assign(new Error(`OpenAI embeddings failed: ${status}${insufficient ? ' insufficient_quota' : ''}`), {
+      stopEmbeddingRun: [401, 402, 403, 404, 429].includes(status) || status >= 500,
+    });
+  }
   const payload = await response.json();
   return payload.data.map((entry) => entry.embedding);
 }

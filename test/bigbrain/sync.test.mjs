@@ -1191,3 +1191,68 @@ test('partial sync commits page text, search and links together and matches a re
   await syncBrain(full);
   assert.deepEqual(snapshot(), after);
 });
+
+test('explicit bounded batches resume within one page and across pages without rebilling unchanged inputs', async t => {
+  const fixture = await createFixture('bigbrain-resume-batches-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  config.maxEmbeddingPagesPerSync = 1;
+  config.maxEmbeddingInputsPerSync = 2;
+  await writeMarkdown(fixture.brainHome, 'people/alpha.md', '# Alpha\n## One\nFirst.\n## Two\nSecond.');
+  await writeMarkdown(fixture.brainHome, 'people/beta.md', '# Beta\nDifferent page.');
+  const billed = [];
+  const embedder = async texts => {
+    billed.push(...texts);
+    return texts.map(() => [1, 0]);
+  };
+  const options = { config, embedder, apiKey: 'test' };
+  const guarded = await syncBrain(options);
+  assert.equal(guarded.status, 'partial');
+  assert.equal(guarded.pending_reason, 'batch_limit');
+  assert.equal(guarded.outstanding_work.embeddings_pending, 4);
+  assert.equal(billed.length, 0);
+  let remaining = 4;
+  for (let i = 0; i < 3; i++) {
+    const report = await syncBrain({ ...options, batch: true });
+    assert.ok([1, 2].includes(report.embedding_chunks_generated));
+    remaining -= report.embedding_chunks_generated;
+    assert.equal(report.embedding_guard.skipped_embeddings, remaining);
+    assert.equal(report.outstanding_work.embeddings_pending, remaining);
+    assert.ok(report.embeddings_generated <= 1);
+    assert.equal(report.status, remaining ? 'partial' : 'success');
+  }
+  assert.equal(remaining, 0);
+  assert.equal(billed.length, 4);
+  assert.equal(new Set(billed).size, 4);
+  const settled = await syncBrain(options);
+  assert.equal(settled.embedding_plan.inputs, 0);
+  assert.equal(settled.status, 'success');
+  assert.equal(settled.pending_reason, null);
+});
+
+test('provider quota failure pauses remaining pages, redacts the response and retries only missing inputs', async t => {
+  const fixture = await createFixture('bigbrain-sync-quota-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  for (const name of ['alpha', 'beta', 'gamma']) {
+    await writeMarkdown(fixture.brainHome, 'people/' + name + '.md', '# ' + name + '\nA note.');
+  }
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++calls === 2) return Response.json({ error: { code: 'insufficient_quota', message: 'private details' } }, { status: 429 });
+    return Response.json({ data: [{ embedding: [1, 0] }] });
+  });
+  const report = await syncBrain({ config, apiKey: 'test' });
+  assert.equal(calls, 2);
+  assert.equal(report.status, 'partial');
+  assert.equal(report.pending_reason, 'embedding_failure');
+  assert.equal(report.outstanding_work.embeddings_pending, 2);
+  assert.equal(report.outstanding_work.pages_needing_embeddings, 2);
+  assert.equal(report.embedding_pages_failed, 1);
+  assert.match(report.embedding_failures[0].error, /insufficient_quota/);
+  assert.doesNotMatch(JSON.stringify(report), /private details/);
+  const retry = await syncBrain({ config, apiKey: 'test' });
+  assert.equal(retry.status, 'success');
+  assert.equal(retry.embedding_chunks_generated, 2);
+  assert.equal(calls, 4);
+});

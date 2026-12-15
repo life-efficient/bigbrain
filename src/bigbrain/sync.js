@@ -22,11 +22,11 @@ import { embedTexts } from './openai.js';
 import { extractLinks, parseMarkdownPage, slugFromPath } from './markdown.js';
 import { latestTimelineDate } from './timeline.js';
 
-export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, embedder = embedTexts, changedPaths = null } = {}) {
+export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, embedder = embedTexts, changedPaths = null, batch = false } = {}) {
   const db = await openDatabase(config);
   try {
     const { pages, totals } = await withWriterLock(config, () => indexPages(db, config, changedPaths), 'index');
-    return await refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, partial: changedPaths !== null });
+    return await refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, batch, partial: changedPaths !== null });
   } finally {
     await db.close?.();
   }
@@ -114,7 +114,7 @@ async function selectChangedPaths(config, paths) {
   return { files, slugs };
 }
 
-async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, partial }) {
+async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, batch, partial }) {
   const embeddingSelection = {
     pages_scanned: pages.length,
     pages_unchanged: 0,
@@ -150,45 +150,66 @@ async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, 
     }
   }
   const exceedsLimit = pagesNeedingEmbeddings.length > maxEmbeddingPagesPerSync || embeddingsNeeded > inputLimit;
-  const embeddingBatchGuardTriggered = Boolean(apiKey && exceedsLimit);
+  const limited = Boolean(apiKey && exceedsLimit);
   const warnings = [];
-  if (exceedsLimit) {
-    warnings.push(`Skipped embedding generation: ${pagesNeedingEmbeddings.length} page(s) and ${embeddingsNeeded} input(s) planned. Limits are max_embedding_pages_per_sync=${maxEmbeddingPagesPerSync} and max_embedding_inputs_per_sync=${inputLimit}.`);
-  }
-  const pagesAttemptedForEmbedding = apiKey && !embeddingBatchGuardTriggered ? pagesNeedingEmbeddings : [];
-
   let embeddingsGenerated = 0;
+  let pagesWithGeneratedEmbeddings = 0;
+  let attemptedPages = 0;
+  let attemptedInputs = 0;
+  let providerStopped = false;
   const embeddingFailures = [];
 
-  for (const plan of pagesAttemptedForEmbedding) {
-    try {
-      await generateEmbeddings(plan, embedder, apiKey);
-      await commitEmbeddings(db, plan, { includeGenerated: true });
-      embeddingsGenerated += plan.pending.length;
-    } catch (error) {
-      embeddingFailures.push({
-        page_slug: plan.page.slug,
-        embedding_count: plan.pending.length,
-        chunk_count: plan.pending.length,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      // Do not retain every generated vector until the end of a backfill.
-      for (const row of plan.pending) delete row.vector;
+  // A normal sync keeps the all-or-nothing spending guard. An explicit batch
+  // may process one bounded slice. Committed inputs drop out of the next plan
+  // even when a single page is larger than the entire configured input limit.
+  if (apiKey && (!limited || batch)) {
+    for (const plan of pagesNeedingEmbeddings) {
+      if (attemptedPages >= maxEmbeddingPagesPerSync || attemptedInputs >= inputLimit) break;
+      const pending = plan.pending.slice(0, inputLimit - attemptedInputs);
+      const slice = { ...plan, pending };
+      attemptedPages++;
+      attemptedInputs += pending.length;
+      try {
+        await generateEmbeddings(slice, embedder, apiKey);
+        await commitEmbeddings(db, slice, { includeGenerated: true });
+        embeddingsGenerated += pending.length;
+        if (pending.length === plan.pending.length) pagesWithGeneratedEmbeddings++;
+      } catch (error) {
+        embeddingFailures.push({
+          page_slug: plan.page.slug,
+          embedding_count: pending.length,
+          chunk_count: pending.length,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        // Authentication, quota and provider outages affect every page.
+        // Do not replay the same failed request for the rest of the corpus.
+        if (error?.stopEmbeddingRun) {
+          providerStopped = true;
+          warnings.push('Embedding requests paused after a provider failure. Retry sync after resolving the error.');
+          break;
+        }
+      } finally {
+        for (const row of pending) delete row.vector;
+      }
     }
   }
-
+  const skippedPages = limited && !providerStopped ? pagesNeedingEmbeddings.length - attemptedPages : 0;
+  const skippedInputs = limited && !providerStopped ? embeddingsNeeded - attemptedInputs : 0;
+  if (skippedInputs) {
+    const action = batch ? 'Deferred remaining embeddings' : 'Skipped embedding generation';
+    warnings.push(`${action}: ${skippedInputs} input(s) left pending by the configured limits. Limits are max_embedding_pages_per_sync=${maxEmbeddingPagesPerSync} and max_embedding_inputs_per_sync=${inputLimit}. Run sync --batch to process one bounded batch.`);
+  }
   const pagesWithFailedEmbeddings = embeddingFailures.length;
-  const pagesWithGeneratedEmbeddings = pagesAttemptedForEmbedding.length - pagesWithFailedEmbeddings;
-  const outstandingPagesNeedingEmbeddings = apiKey && !embeddingBatchGuardTriggered
-    ? pagesWithFailedEmbeddings
-    : pagesNeedingEmbeddings.length;
-  const outstandingEmbeddings = apiKey && !embeddingBatchGuardTriggered
-    ? embeddingsNeeded - embeddingsGenerated
-    : embeddingsNeeded;
+  const outstandingPagesNeedingEmbeddings = pagesNeedingEmbeddings.length - pagesWithGeneratedEmbeddings;
+  const outstandingEmbeddings = embeddingsNeeded - embeddingsGenerated;
+  const status = outstandingEmbeddings ? 'partial' : 'success';
+  const pendingReason = pagesWithFailedEmbeddings ? 'embedding_failure'
+    : skippedInputs ? 'batch_limit' : outstandingEmbeddings ? 'embeddings_disabled' : null;
 
   return {
     partial,
+    status,
+    pending_reason: pendingReason,
     indexed_pages: pages.length,
     indexed_links: pages.reduce((sum, page) => sum + page.links.length, 0),
     embeddings_generated: pagesWithGeneratedEmbeddings,
@@ -202,10 +223,10 @@ async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, 
     embedding_guard: {
       max_embedding_inputs_per_sync: inputLimit,
       max_embedding_pages_per_sync: Number.isFinite(maxEmbeddingPagesPerSync) ? maxEmbeddingPagesPerSync : null,
-      triggered: embeddingBatchGuardTriggered,
-      skipped_pages: embeddingBatchGuardTriggered ? pagesNeedingEmbeddings.length : 0,
-      skipped_embeddings: embeddingBatchGuardTriggered ? embeddingsNeeded : 0,
-      skipped_chunks: embeddingBatchGuardTriggered ? embeddingsNeeded : 0,
+      triggered: skippedInputs > 0,
+      skipped_pages: skippedPages,
+      skipped_embeddings: skippedInputs,
+      skipped_chunks: skippedInputs,
     },
     index_totals_after_sync: totals,
     outstanding_work: {
@@ -220,7 +241,7 @@ async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, 
       embeddings_created: embeddingsGenerated,
       embedding_chunks_created: embeddingsGenerated,
       pages_embedding_failed: pagesWithFailedEmbeddings,
-      pages_embedding_skipped_by_guard: embeddingBatchGuardTriggered ? pagesNeedingEmbeddings.length : 0,
+      pages_embedding_skipped_by_guard: skippedPages,
     },
   };
 }
