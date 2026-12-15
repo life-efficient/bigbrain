@@ -1311,3 +1311,30 @@ test('CLI sync status reads the latest scan without changing indexes or making r
   assert.equal(status.pages_needing_embeddings, 1);
   assert.equal(await fs.readFile(config.statePath, 'utf8'), snapshot);
 });
+
+test('a second request failure on a long page preserves the first batch across retries', async t => {
+  const fixture = await createFixture('bigbrain-sync-long-retry-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  const sections = Array.from({ length: 40 }, (_, i) => '## Section ' + i + '\nFact ' + i);
+  await writeMarkdown(fixture.brainHome, 'people/one.md', ['# One', ...sections].join('\n'));
+  const batches = [];
+  const embedder = async inputs => {
+    batches.push(inputs);
+    if (batches.length === 2) throw new Error('Transient failure');
+    return inputs.map(() => [1, 0]);
+  };
+  const options = { config, apiKey: 'test', embedder };
+  const first = await syncBrain(options);
+  assert.equal(first.status, 'partial');
+  assert.equal(first.embedding_chunks_generated, 32);
+  assert.equal(first.run_work.pages_embedded, 0);
+  assert.equal(first.outstanding_work.pages_needing_embeddings, 1);
+  assert.equal(first.outstanding_work.embeddings_pending, batches[1].length);
+  assert.equal(first.embedding_failures[0].embedding_count, batches[1].length);
+  const retried = await syncBrain(options);
+  assert.equal(retried.status, 'success');
+  assert.equal(retried.run_work.pages_embedded, 1);
+  assert.deepEqual(batches[2], batches[1]);
+  assert.equal(batches.length, 3);
+});

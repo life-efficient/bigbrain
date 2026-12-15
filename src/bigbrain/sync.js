@@ -15,7 +15,7 @@ import {
 } from './db.js';
 import { isAttachmentSidecarPath, isExcludedPath, matchesIncludeGlobs, shouldSkipSystemPath } from './file-selection.js';
 import { isBrainProfileDocument } from './brain-profile.js';
-import { planEmbeddings, generateEmbeddings, commitEmbeddings } from './embedding-index.js';
+import { planEmbeddings, embeddingBatches, commitEmbeddings } from './embedding-index.js';
 import { withDatabaseTransaction } from './database-transaction.js';
 import { withWriterLock } from './content-writer.js';
 import { embedTexts } from './openai.js';
@@ -166,19 +166,25 @@ async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, 
     for (const plan of pagesNeedingEmbeddings) {
       if (attemptedPages >= maxEmbeddingPagesPerSync || attemptedInputs >= inputLimit) break;
       const pending = plan.pending.slice(0, inputLimit - attemptedInputs);
-      const slice = { ...plan, pending };
+      // Promotions and removals already committed during planning. Checkpoint
+      // each successful request so a later failure on a long page cannot
+      // repeatedly consume the budget for its first 32 passages.
+      const slice = { ...plan, pending, promote: [], obsolete: [] };
+      let completed = 0;
       attemptedPages++;
       attemptedInputs += pending.length;
       try {
-        await generateEmbeddings(slice, embedder, apiKey);
-        await commitEmbeddings(db, slice, { includeGenerated: true });
-        embeddingsGenerated += pending.length;
+        for await (const rows of embeddingBatches(slice, embedder, apiKey)) {
+          await commitEmbeddings(db, { ...slice, pending: rows }, { includeGenerated: true });
+          completed += rows.length;
+          embeddingsGenerated += rows.length;
+        }
         if (pending.length === plan.pending.length) pagesWithGeneratedEmbeddings++;
       } catch (error) {
         embeddingFailures.push({
           page_slug: plan.page.slug,
-          embedding_count: pending.length,
-          chunk_count: pending.length,
+          embedding_count: pending.length - completed,
+          chunk_count: pending.length - completed,
           error: error instanceof Error ? error.message : String(error),
         });
         // Authentication, quota and provider outages affect every page.
@@ -188,8 +194,6 @@ async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, 
           warnings.push('Embedding requests paused after a provider failure. Retry sync after resolving the error.');
           break;
         }
-      } finally {
-        for (const row of pending) delete row.vector;
       }
     }
   }

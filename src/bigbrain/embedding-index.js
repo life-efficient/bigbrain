@@ -46,7 +46,8 @@ export async function planEmbeddings(db, page, model) {
   return { page, model, pending, promote, obsolete, reason };
 }
 
-export async function generateEmbeddings(plan, embedder, apiKey) {
+export async function* embeddingBatches(plan, embedder, apiKey) {
+  let dimensions;
   // At most 32 x 8,000 bytes per request, below the aggregate token budget.
   for (let i = 0; i < plan.pending.length; i += 32) {
     const batch = plan.pending.slice(i, i + 32);
@@ -54,11 +55,13 @@ export async function generateEmbeddings(plan, embedder, apiKey) {
     if (vectors.length !== batch.length) throw new Error('Embedding provider returned an incomplete batch.');
     for (const [index, vector] of vectors.entries()) {
       if (!Array.isArray(vector) || !vector.length || !vector.every(Number.isFinite)
-        || (i + index > 0 && vector.length !== plan.pending[0].vector.length)) {
+        || (dimensions !== undefined && vector.length !== dimensions)) {
         throw new Error('Embedding provider returned an invalid vector.');
       }
-      batch[index].vector = vector;
+      dimensions = vector.length;
+      batch[index] = { ...batch[index], vector };
     }
+    yield batch;
   }
 }
 
