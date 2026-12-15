@@ -15,7 +15,7 @@ test.after(async () => {
   await closePostgresPools();
 });
 
-test('Postgres semantic search uses the current model and prefers full documents over legacy rows', async () => {
+test('Postgres semantic search uses the current model and groups verified passages by page before applying the limit', async () => {
   const calls = [];
   const db = {
     backend: 'postgres',
@@ -27,21 +27,9 @@ test('Postgres semantic search uses the current model and prefers full documents
 
   assert.deepEqual(await semanticSearch(db, [0.1, 0.2], 5, { model: 'text-embedding-3-small' }), []);
   assert.equal(calls.length, 1);
-  assert.match(calls[0].sql, /e\.source_type = \$3/);
-  assert.match(calls[0].sql, /e\.embedding_model = \$4/);
-  assert.match(calls[0].sql, /e\.embedding_key = \$6/);
-  assert.match(calls[0].sql, /replacement\.embedding_kind = \$5/);
-  assert.deepEqual(calls[0].params, [
-    '[0.1,0.2]',
-    5,
-    'page',
-    'text-embedding-3-small',
-    'full_document',
-    'full',
-    1,
-    'compiled_truth_chunk',
-    1,
-  ]);
+  assert.match(calls[0].sql, /p.content_hash = e.source_revision/);
+  assert.match(calls[0].sql, /DISTINCT ON \(e.source_id\)/);
+  assert.deepEqual(calls[0].params, ['[0.1,0.2]', 5, 'text-embedding-3-small']);
 });
 
 test('Postgres answer hydration loads complete indexed markdown for ranked slugs', async () => {
@@ -108,6 +96,24 @@ Works on Example Brain example partnerships and Postgres persistence.
   } finally {
     await fs.rm(fixture.rootDir, { recursive: true, force: true });
   }
+});
+
+test('pgvector chooses distinct parent pages and filters superseded passages offline', async t => {
+  const fixture = await createFixture('bigbrain-postgres-tree-', t);
+  if (!fixture) return;
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await postgresConfig(fixture);
+  const db = await openDatabase(config);
+  await writeMarkdown(fixture.brainHome, 'people/a.md', '# A\n## One\nMotor.\n## Two\nRotor.');
+  await writeMarkdown(fixture.brainHome, 'people/b.md', '# B\nOther.');
+  const embedder = async texts => texts.map(text => text.includes(' / ') ? [1, 0] : [0, 1]);
+  await syncBrain({ config, apiKey: 'test', embedder });
+  const matches = await semanticSearch(db, [1, 0], 2);
+  assert.deepEqual(matches.map(row => row.slug), ['people/a', 'people/b']);
+  assert.equal(matches[0].embedding_kind, 'section');
+  await writeMarkdown(fixture.brainHome, 'people/a.md', '# A\nReplaced.');
+  await syncBrain({ config, changedPaths: ['people/a.md'], apiKey: null });
+  assert.deepEqual((await semanticSearch(db, [1, 0], 2)).map(row => row.slug), ['people/b']);
 });
 
 test('postgres backend stores one compact hosted brain git state row', async (t) => {
@@ -287,6 +293,7 @@ title: Alice
 
 Migration source page.
 `);
+    await writeMarkdown(fixture.brainHome, 'people/.raw/evidence.md', '# Evidence\n');
     const rawConfig = JSON.parse(await fs.readFile(fixture.configPath, 'utf8'));
     rawConfig.storage_backend = 'sqlite';
     await fs.writeFile(fixture.configPath, `${JSON.stringify(rawConfig, null, 2)}\n`, 'utf8');
@@ -320,13 +327,19 @@ Migration source page.
       checkedAt: '2026-07-08T11:00:00.000Z',
       details: { upstream_ref: 'origin/main' },
     });
+    const embeddingCount = sqliteDb.raw.prepare('SELECT COUNT(*) AS n FROM embeddings').get().n;
+    assert.ok(embeddingCount >= 2);
     await sqliteDb.close?.();
     rawConfig.database_url_env = 'TEST_DATABASE_URL';
     await fs.writeFile(fixture.configPath, `${JSON.stringify(rawConfig, null, 2)}\n`, 'utf8');
 
-    const report = await migrateSqliteToPostgres(await loadConfig({ configPath: fixture.configPath }));
-    assert.equal(report.pages, 1);
-    assert.equal(report.embeddings, 1);
+    const source = await loadConfig({ configPath: fixture.configPath });
+    const before = await migrateSqliteToPostgres(source, { dryRun: true });
+    assert.equal(before.source.pages, 2);
+    assert.equal(before.destination.pages, 0);
+    const report = await migrateSqliteToPostgres(source);
+    assert.equal(report.pages, 2);
+    assert.equal(report.embeddings, embeddingCount);
     assert.equal(report.hosted_brain_git_state, 1);
     assert.equal(report.mcp_audit_log_entries, 1);
 
@@ -335,8 +348,24 @@ Migration source page.
     const config = await loadConfig({ configPath: fixture.configPath });
     const doctor = await dbDoctor(config);
     assert.equal(doctor.ok, true);
-    assert.equal(doctor.page_count, 1);
-    assert.equal(doctor.embedding_count, 1);
+    assert.equal(doctor.page_count, 2);
+    assert.equal(doctor.embedding_count, embeddingCount);
+    const target = await openDatabase(config);
+    assert.equal((await getPageRecord(target, 'people/.raw/evidence')).page_kind, 'attachment');
+    assert.equal((await target.query('SELECT count(*) AS n FROM embeddings WHERE source_revision IS NULL')).rows[0].n, '0');
+    await assert.rejects(migrateSqliteToPostgres(source), /Destination contains/);
+    const occupied = await migrateSqliteToPostgres(source, { dryRun: true });
+    assert.equal(occupied.destination.mcp_audit_log, 1);
+    await target.query("UPDATE pages SET title='Modified' WHERE slug='people/alice'");
+    await assert.rejects(migrateSqliteToPostgres(source, { replace: occupied.replacement_token }), /Destination contains/);
+    const refreshed = await migrateSqliteToPostgres(source, { dryRun: true });
+    const local = await openDatabase(sqliteConfig);
+    try {
+      local.raw.exec("UPDATE embeddings SET embedding_json = 'invalid JSON'");
+      await assert.rejects(migrateSqliteToPostgres(source, { replace: refreshed.replacement_token }), SyntaxError);
+    } finally { local.close(); }
+    assert.equal((await getPageRecord(target, 'people/alice')).title, 'Modified');
+    assert.equal((await target.query('SELECT count(*) AS n FROM mcp_audit_log')).rows[0].n, '1');
   } finally {
     await fs.rm(fixture.rootDir, { recursive: true, force: true });
   }

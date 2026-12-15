@@ -26,13 +26,13 @@ export async function openDatabase(config, { readOnly = false } = {}) {
   if (config.storageBackend === 'postgres') return openPostgresDatabase(config);
   if (readOnly) {
     const db = new DatabaseSync(config.sqlitePath, { readOnly: true, timeout: 15_000 });
-    return { backend: 'sqlite', raw: db, close: () => db.close() };
+    return { backend: 'sqlite', raw: db, close: () => { if (db.isOpen !== false) db.close(); } };
   }
   await fs.mkdir(path.dirname(config.sqlitePath), { recursive: true });
   const db = new DatabaseSync(config.sqlitePath, { timeout: 15_000 });
   try {
     initializeSqliteSchema(db);
-    return { backend: 'sqlite', raw: db, close: () => db.close() };
+    return { backend: 'sqlite', raw: db, close: () => { if (db.isOpen !== false) db.close(); } };
   } catch (error) {
     db.close();
     throw error;
@@ -254,6 +254,9 @@ export function initializeSqliteSchema(db) {
   ensureSqlitePageKindColumn(raw);
   ensureSqlitePageProvenanceColumns(raw);
   ensureSqliteEmbeddingSchema(raw);
+  if (!raw.prepare('PRAGMA table_info(embeddings)').all().some(column => column.name === 'source_revision')) {
+    raw.exec('ALTER TABLE embeddings ADD COLUMN source_revision TEXT');
+  }
   ensureSqlitePageIndexes(raw);
   ensureSqliteAuditColumns(raw);
   ensureDefaultRolesSync(raw);
@@ -517,6 +520,7 @@ export async function initializePostgresSchema(db) {
   `);
   await ensurePostgresSharedGroupColumns(db);
   await ensurePostgresEmbeddingSchema(db);
+  await db.query('ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS source_revision TEXT');
   await db.query("ALTER TABLE page_provenance ADD COLUMN IF NOT EXISTS commit_message TEXT NOT NULL DEFAULT 'Unknown mutation'");
   await db.query('ALTER TABLE page_provenance ADD COLUMN IF NOT EXISTS significance TEXT');
   await db.query("ALTER TABLE page_provenance ADD COLUMN IF NOT EXISTS source_message TEXT NOT NULL DEFAULT 'Unknown source message'");
@@ -902,115 +906,6 @@ export async function replaceLinksForPage(db, slug, links, knownSlugs, { linkSna
   }
 }
 
-export async function upsertFullDocumentEmbeddingForPage(db, { pageSlug, inputText, model, vector }) {
-  const inputHash = sha256(inputText);
-  if (db.backend === 'postgres') {
-    const client = await db.raw.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(`
-        INSERT INTO embeddings (
-          source_type, source_id, embedding_kind, embedding_key, input_text,
-          input_hash, payload_version, embedding_model, embedding, embedding_json
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::vector,$10)
-        ON CONFLICT (source_type, source_id, embedding_kind, embedding_key)
-        DO UPDATE SET
-          input_text = EXCLUDED.input_text,
-          input_hash = EXCLUDED.input_hash,
-          payload_version = EXCLUDED.payload_version,
-          embedding_model = EXCLUDED.embedding_model,
-          embedding = EXCLUDED.embedding,
-          embedding_json = EXCLUDED.embedding_json
-      `, [
-        PAGE_EMBEDDING_SOURCE_TYPE,
-        pageSlug,
-        FULL_DOCUMENT_EMBEDDING_KIND,
-        FULL_DOCUMENT_EMBEDDING_KEY,
-        inputText,
-        inputHash,
-        FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION,
-        model,
-        vectorLiteral(vector),
-        JSON.stringify(vector),
-      ]);
-      await client.query(
-        'DELETE FROM embeddings WHERE source_type = $1 AND source_id = $2 AND embedding_kind = $3 AND embedding_key <> $4',
-        [PAGE_EMBEDDING_SOURCE_TYPE, pageSlug, FULL_DOCUMENT_EMBEDDING_KIND, FULL_DOCUMENT_EMBEDDING_KEY],
-      );
-      await client.query(
-        'DELETE FROM embeddings WHERE source_type = $1 AND source_id = $2 AND embedding_kind = $3',
-        [PAGE_EMBEDDING_SOURCE_TYPE, pageSlug, LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND],
-      );
-      await client.query('COMMIT');
-      return;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-  const raw = unwrapSqlite(db);
-  raw.exec('BEGIN IMMEDIATE');
-  try {
-    raw.prepare(`
-      INSERT INTO embeddings (
-        source_type, source_id, embedding_kind, embedding_key, input_text,
-        input_hash, payload_version, embedding_model, embedding_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(source_type, source_id, embedding_kind, embedding_key)
-      DO UPDATE SET
-        input_text = excluded.input_text,
-        input_hash = excluded.input_hash,
-        payload_version = excluded.payload_version,
-        embedding_model = excluded.embedding_model,
-        embedding_json = excluded.embedding_json
-    `).run(
-      PAGE_EMBEDDING_SOURCE_TYPE,
-      pageSlug,
-      FULL_DOCUMENT_EMBEDDING_KIND,
-      FULL_DOCUMENT_EMBEDDING_KEY,
-      inputText,
-      inputHash,
-      FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION,
-      model,
-      JSON.stringify(vector),
-    );
-    raw.prepare('DELETE FROM embeddings WHERE source_type = ? AND source_id = ? AND embedding_kind = ? AND embedding_key <> ?').run(
-      PAGE_EMBEDDING_SOURCE_TYPE,
-      pageSlug,
-      FULL_DOCUMENT_EMBEDDING_KIND,
-      FULL_DOCUMENT_EMBEDDING_KEY,
-    );
-    raw.prepare('DELETE FROM embeddings WHERE source_type = ? AND source_id = ? AND embedding_kind = ?').run(
-      PAGE_EMBEDDING_SOURCE_TYPE,
-      pageSlug,
-      LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND,
-    );
-    raw.exec('COMMIT');
-  } catch (error) {
-    raw.exec('ROLLBACK');
-    throw error;
-  }
-}
-
-export async function getEmbeddingRecords(db, { sourceType, sourceId, embeddingKind }) {
-  if (db.backend === 'postgres') {
-    return (await db.query(`
-      SELECT embedding_key, input_hash, payload_version, embedding_model
-      FROM embeddings
-      WHERE source_type = $1 AND source_id = $2 AND embedding_kind = $3
-      ORDER BY embedding_key
-    `, [sourceType, sourceId, embeddingKind])).rows;
-  }
-  return unwrapSqlite(db).prepare(`
-    SELECT embedding_key, input_hash, payload_version, embedding_model
-    FROM embeddings
-    WHERE source_type = ? AND source_id = ? AND embedding_kind = ?
-    ORDER BY embedding_key
-  `).all(sourceType, sourceId, embeddingKind);
-}
-
 export async function listPageSlugs(db) {
   if (db.backend === 'postgres') {
     return (await db.query('SELECT slug FROM pages ORDER BY slug')).rows.map((row) => row.slug);
@@ -1021,7 +916,7 @@ export async function listPageSlugs(db) {
 export async function deletePageIndex(db, slug) {
   if (db.backend === 'postgres') {
     await db.query('DELETE FROM embeddings WHERE source_type = $1 AND source_id = $2', [PAGE_EMBEDDING_SOURCE_TYPE, slug]);
-    await db.query('DELETE FROM links WHERE from_slug = $1 OR to_slug = $1', [slug]);
+    await db.query('DELETE FROM links WHERE from_slug = $1', [slug]);
     await db.query('DELETE FROM sources WHERE page_slug = $1', [slug]);
     await db.query('DELETE FROM activity_log WHERE page_slug = $1', [slug]);
     await db.query('DELETE FROM health_findings WHERE page_slug = $1', [slug]);
@@ -1030,7 +925,7 @@ export async function deletePageIndex(db, slug) {
   }
   const raw = unwrapSqlite(db);
   raw.prepare('DELETE FROM embeddings WHERE source_type = ? AND source_id = ?').run(PAGE_EMBEDDING_SOURCE_TYPE, slug);
-  raw.prepare('DELETE FROM links WHERE from_slug = ? OR to_slug = ?').run(slug, slug);
+  raw.prepare('DELETE FROM links WHERE from_slug = ?').run(slug);
   raw.prepare('DELETE FROM sources WHERE page_slug = ?').run(slug);
   raw.prepare('DELETE FROM activity_log WHERE page_slug = ?').run(slug);
   raw.prepare('DELETE FROM health_findings WHERE page_slug = ?').run(slug);
@@ -1530,107 +1425,46 @@ export async function lexicalSearch(db, query, limit = 10) {
   `).all(query, limit);
 }
 
+// No unverified legacy vector may contribute a snippet or a ranking signal.
+const currentEmbeddings = `
+  FROM embeddings e JOIN pages p ON p.slug = e.source_id AND p.content_hash = e.source_revision
+  WHERE e.source_type = 'page' AND e.payload_version = 1
+    AND e.embedding_kind IN ('full_document','overview','page_summary','section','timeline_entry')`;
+
 export async function semanticSearch(db, queryVector, limit = 10, { model = null } = {}) {
   if (db.backend !== 'postgres') return null;
   const result = await db.query(`
-    SELECT e.source_id,
-           e.embedding_key,
-           e.input_text,
-           e.embedding_model,
-           p.slug,
-           p.title,
-           p.type,
-           p.page_kind,
-           p.summary,
-           p.updated_at,
-           1 - (e.embedding <=> $1::vector) AS semantic_score
-    FROM embeddings e
-    JOIN pages p ON p.slug = e.source_id
-    WHERE e.source_type = $3
-      AND ($4::text IS NULL OR e.embedding_model = $4)
-      AND e.embedding IS NOT NULL
-      AND (
-        (e.embedding_kind = $5 AND e.embedding_key = $6 AND e.payload_version = $7)
-        OR (
-          e.embedding_kind = $8
-          AND e.payload_version = $9
-          AND NOT EXISTS (
-            SELECT 1
-            FROM embeddings replacement
-            WHERE replacement.source_type = e.source_type
-              AND replacement.source_id = e.source_id
-              AND replacement.embedding_kind = $5
-              AND replacement.embedding_key = $6
-              AND replacement.payload_version = $7
-              AND ($4::text IS NULL OR replacement.embedding_model = $4)
-              AND replacement.embedding IS NOT NULL
-          )
-        )
-      )
-    ORDER BY e.embedding <=> $1::vector
-    LIMIT $2
-  `, [
-    vectorLiteral(queryVector),
-    limit,
-    PAGE_EMBEDDING_SOURCE_TYPE,
-    model,
-    FULL_DOCUMENT_EMBEDDING_KIND,
-    FULL_DOCUMENT_EMBEDDING_KEY,
-    FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION,
-    LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND,
-    LEGACY_COMPILED_TRUTH_EMBEDDING_PAYLOAD_VERSION,
-  ]);
-  return result.rows.map((row) => ({
-    slug: row.source_id,
-    title: row.title ?? row.source_id,
-    type: row.type ?? null,
-    page_kind: row.page_kind ?? 'canonical',
-    summary: row.summary ?? '',
+    SELECT * FROM (
+      SELECT DISTINCT ON (e.source_id) p.slug, p.title, p.type, p.page_kind, p.summary, p.updated_at,
+        e.embedding_key, e.embedding_kind, e.input_text,
+        1 - (e.embedding <=> $1::vector) AS semantic_score
+        ${currentEmbeddings}
+        AND ($3::text IS NULL OR e.embedding_model = $3)
+        AND e.embedding IS NOT NULL AND vector_dims(e.embedding) = vector_dims($1::vector)
+      ORDER BY e.source_id, e.embedding <=> $1::vector, e.embedding_key
+    ) winners ORDER BY semantic_score DESC, slug LIMIT $2
+  `, [vectorLiteral(queryVector), limit, model]);
+  return result.rows.map(({ input_text, ...row }) => ({
+    ...row,
     updated_at: normalizeTimestampValue(row.updated_at),
-    snippet: row.input_text.slice(0, 240),
-    embedding_key: row.embedding_key,
-    embedding_text: row.input_text,
+    snippet: input_text.slice(0, 240),
+    embedding_text: input_text,
     semantic_score: Number(row.semantic_score),
   }));
 }
 
 export async function hasSearchablePageEmbeddings(db, model) {
-  const params = [
-    PAGE_EMBEDDING_SOURCE_TYPE,
-    model,
-    FULL_DOCUMENT_EMBEDDING_KIND,
-    FULL_DOCUMENT_EMBEDDING_KEY,
-    FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION,
-    LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND,
-    LEGACY_COMPILED_TRUTH_EMBEDDING_PAYLOAD_VERSION,
-  ];
   if (db.backend === 'postgres') {
-    const row = (await db.query(`
-      SELECT EXISTS (
-        SELECT 1
-        FROM embeddings
-        WHERE source_type = $1
-          AND embedding_model = $2
-          AND embedding IS NOT NULL
-          AND (
-            (embedding_kind = $3 AND embedding_key = $4 AND payload_version = $5)
-            OR (embedding_kind = $6 AND payload_version = $7)
-          )
-      ) AS present
-    `, params)).rows[0];
-    return Boolean(row?.present);
+    return (await db.query(`SELECT EXISTS (SELECT 1 ${currentEmbeddings}
+      AND e.embedding_model = $1 AND e.embedding IS NOT NULL) AS present`, [model])).rows[0].present;
   }
-  return Boolean(unwrapSqlite(db).prepare(`
-    SELECT 1
-    FROM embeddings
-    WHERE source_type = ?
-      AND embedding_model = ?
-      AND (
-        (embedding_kind = ? AND embedding_key = ? AND payload_version = ?)
-        OR (embedding_kind = ? AND payload_version = ?)
-      )
-    LIMIT 1
-  `).get(...params));
+  return Boolean(unwrapSqlite(db).prepare(`SELECT 1 ${currentEmbeddings}
+    AND e.embedding_model = ? LIMIT 1`).get(model));
+}
+
+export function iterateSqliteEmbeddings(db, model) {
+  return unwrapSqlite(db).prepare(`SELECT e.source_id, e.embedding_key, e.embedding_kind, e.input_text, e.embedding_json
+    ${currentEmbeddings} AND e.embedding_model = ? ORDER BY e.source_id, e.embedding_key`).iterate(model);
 }
 
 export async function allEmbeddings(db) {

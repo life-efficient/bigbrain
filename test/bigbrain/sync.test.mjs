@@ -78,6 +78,9 @@ Current page body.
       assert.match(String(url), /\/embeddings$/);
       return { ok: true, json: async () => ({ data: [{ embedding: [0.1, 0.2] }] }) };
     };
+    const before = await searchBrain({ db, config, query: 'legacy semantic target', apiKey: 'test-key', ablationArm: 'semantic-only' });
+    assert.deepEqual(before.semantic, [], 'unverified legacy text must never be quoted');
+    await syncBrain({ config, apiKey: 'test-key' });
     const migrationSearch = await searchBrain({
       db,
       config,
@@ -177,7 +180,7 @@ Original note.
     sqliteRawDatabase(db).close();
 
     await syncBrain({ config, apiKey: 'test-key', embedder });
-    assert.equal(embeddingCalls, 2);
+    assert.equal(embeddingCalls, 1, 'removing obsolete siblings reuses the valid root');
     const normalized = await allEmbeddings(await openDatabase(config));
     assert.deepEqual(
       normalized.filter((row) => row.embedding_kind === 'full_document').map((row) => row.embedding_key),
@@ -194,7 +197,7 @@ title: Alice
 Changed note.
 `);
     await syncBrain({ config, apiKey: 'test-key', embedder });
-    assert.equal(embeddingCalls, 3);
+    assert.equal(embeddingCalls, 2);
 
     const refreshed = await allEmbeddings(await openDatabase(config));
     assert.deepEqual(
@@ -878,7 +881,7 @@ Company note.
   }
 });
 
-test('sync sends an oversized page as one complete untruncated embedding input', async () => {
+test('sync splits oversized documents into a bounded overview and complete ordered passages', async () => {
   const fixture = await createFixture('bigbrain-sync-embedding-chunks-');
   try {
     const longBody = Array.from({ length: 3300 }, (_, index) => `word${index}`).join(' ');
@@ -899,19 +902,19 @@ ${longBody}
 
     const result = await syncBrain({ config, apiKey: 'test-key', embedder });
     assert.equal(result.embeddings_generated, 1);
-    assert.equal(result.embedding_chunks_generated, 1);
     assert.equal(result.embedding_pages_failed, 0);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].texts.length, 1);
-    assert.match(calls[0].texts[0], /word0\b/);
-    assert.match(calls[0].texts[0], /word3299\b/);
+    assert.ok(calls[0].texts.length > 2);
+    assert.equal(result.embedding_chunks_generated, calls[0].texts.length);
+    assert.ok(calls[0].texts.every(input => Buffer.byteLength(input) <= 8000));
+    assert.deepEqual(calls[0].texts.slice(1).join(' ').match(/word\d+/g), longBody.split(' '));
 
     const db = await openDatabase(config);
     const embeddings = await allEmbeddings(db);
-    assert.equal(embeddings.length, 1);
-    assert.equal(embeddings[0].source_id, 'concepts/long-note');
-    assert.equal(embeddings[0].embedding_kind, 'full_document');
-    assert.equal(embeddings[0].embedding_key, 'full');
+    assert.equal(embeddings.length, calls[0].texts.length);
+    assert.equal(embeddings.filter(row => row.embedding_kind === 'overview').length, 1);
+    assert.equal(embeddings.filter(row => row.embedding_kind === 'section').length, embeddings.length - 1);
+    db.close();
   } finally {
     await fs.rm(fixture.rootDir, { recursive: true, force: true });
   }
@@ -1077,4 +1080,68 @@ test('sync yields to event-loop callbacks during SQLite index writes', async () 
     raw?.close();
     await fs.rm(fixture.rootDir, { recursive: true, force: true });
   }
+});
+
+test('hierarchical matches return the parent once, reuse unchanged passages and suppress removed evidence', async t => {
+  const fixture = await createFixture('bigbrain-hierarchy-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  const db = await openDatabase(config);
+  t.after(() => db.close());
+  const body = '---\nsummary: A test summary.\n---\n# Alpha\n\n## History\nRetained.\n\n## Engineering\nRotor repair.\n\n---\n## Timeline\n- 2026-03-02: Inspection.\n';
+  const write = text => writeMarkdown(fixture.brainHome, 'people/alpha.md', text);
+  await write(body);
+  await writeMarkdown(fixture.brainHome, 'people/beta.md', '# Beta\n\nOther.');
+  const seen = [];
+  const embedder = async texts => texts.map(text => {
+    seen.push(text);
+    return text.startsWith('Title: Alpha\nAlpha / Engineering') ? [1, 0] : text.includes('Beta') ? [0.7, 0.4] : [0, 1];
+  });
+  const options = { config, apiKey: 'stub', embedder };
+  await syncBrain(options);
+  const first = await allEmbeddings(db);
+  assert.deepEqual(new Set(first.map(row => row.embedding_kind)), new Set(['page_summary', 'section', 'timeline_entry', 'full_document']));
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ data: [{ embedding: [1, 0] }] }) }));
+  const search = () => searchBrain({ db, config, query: 'motor servicing', apiKey: 'stub', ablationArm: 'semantic-only' });
+  const result = await search();
+  assert.deepEqual(result.semantic.map(row => row.slug), ['people/alpha', 'people/beta']);
+  assert.equal(result.semantic[0].embedding_kind, 'section');
+  assert.match(result.semantic[0].snippet, /Rotor repair/);
+  assert.match(result.retrieval_context.context, /Retained/);
+  seen.length = 0;
+  await write(body.replace('Rotor repair', 'Motor assembly'));
+  await syncBrain({ config, apiKey: null, changedPaths: ['people/alpha.md'] });
+  assert.doesNotMatch(JSON.stringify(await search()), /Rotor repair/);
+  await syncBrain(options);
+  assert.equal(seen.length, 2, 'only the page and changed section need new vectors');
+  assert.ok(seen.every(text => text.includes('Motor assembly')));
+});
+
+test('partial indexing resolves inbound links on create and delete and rejects older provider results', async t => {
+  const fixture = await createFixture('bigbrain-delta-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  const db = await openDatabase(config);
+  t.after(() => db.close());
+  const link = () => db.raw.prepare("SELECT is_resolved FROM links WHERE to_slug='people/b'").get().is_resolved;
+  await writeMarkdown(fixture.brainHome, 'people/a.md', '# A\n\n[B](b.md)');
+  await syncBrain({ config, apiKey: null });
+  assert.equal(link(), 0);
+  const options = { config, changedPaths: ['people/b.md'], apiKey: null };
+  const write = text => writeMarkdown(fixture.brainHome, 'people/b.md', text);
+  await write('# B\n\nOld.');
+  const report = await syncBrain({ ...options, apiKey: 'test', embedder: async () => {
+    await write('# B\n\nNew.');
+    await syncBrain(options);
+    return [[1, 0]];
+  } });
+  assert.equal(report.indexed_pages, 1);
+  assert.deepEqual(report.index_totals_after_sync, { pages: 2, links: 1 });
+  assert.equal(report.embedding_pages_failed, 1);
+  assert.equal((await allEmbeddings(db)).length, 0);
+  assert.equal(link(), 1);
+  await fs.unlink(path.join(fixture.brainHome, 'people/b.md'));
+  await syncBrain(options);
+  assert.equal(link(), 0);
+  await assert.rejects(syncBrain({ ...options, changedPaths: ['../outside.md'] }), /Invalid changed/);
 });

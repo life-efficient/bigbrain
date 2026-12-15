@@ -1,16 +1,11 @@
 import {
-  allEmbeddings,
-  FULL_DOCUMENT_EMBEDDING_KEY,
-  FULL_DOCUMENT_EMBEDDING_KIND,
-  FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION,
   getBacklinks,
   getPageContentRecordsBySlugs,
   hasSearchablePageEmbeddings,
   getOutgoingLinks,
   getPagesBySlugs,
   lexicalSearch,
-  LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND,
-  LEGACY_COMPILED_TRUTH_EMBEDDING_PAYLOAD_VERSION,
+  iterateSqliteEmbeddings,
   listPageAliasRecords,
   semanticSearch,
 } from './db.js';
@@ -493,55 +488,46 @@ async function semanticSearchLists({ db, config, queries, limit, apiKey }) {
     };
   }
 
-  // Load SQLite's stored vectors only after the provider returns a query vector.
-  // A failed provider request can then fall back without reading the full index.
-  const embeddings = await allEmbeddings(db);
-  const compatibleEmbeddings = embeddings.filter((row) => (
-    row.source_type === 'page'
-    && row.embedding_model === config.openaiEmbeddingModel
-    && (
-      (row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND
-        && row.embedding_key === FULL_DOCUMENT_EMBEDDING_KEY
-        && Number(row.payload_version) === FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION)
-      || (row.embedding_kind === LEGACY_COMPILED_TRUTH_CHUNK_EMBEDDING_KIND
-        && Number(row.payload_version) === LEGACY_COMPILED_TRUTH_EMBEDDING_PAYLOAD_VERSION)
-    )
-  ));
-  const pagesWithFullDocumentEmbeddings = new Set(compatibleEmbeddings
-    .filter((row) => row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND)
-    .map((row) => row.source_id));
-  const pageEmbeddings = compatibleEmbeddings.filter((row) => (
-    row.embedding_kind === FULL_DOCUMENT_EMBEDDING_KIND
-    || !pagesWithFullDocumentEmbeddings.has(row.source_id)
-  ));
-  if (pageEmbeddings.length === 0) return { lists: [], skippedReason: 'no_embeddings' };
-
-  const metadataBySlug = new Map(
-    (await getPagesBySlugs(db, [...new Set(pageEmbeddings.map((row) => row.source_id))])).map((row) => [row.slug, row]),
-  );
-
-  return {
-    lists: queryVectors.map((queryVector) => poolBestEmbeddingPerPage(pageEmbeddings
-      .map((row) => {
-        const metadata = metadataBySlug.get(row.source_id);
-        return {
-          slug: row.source_id,
-          title: metadata?.title ?? row.source_id,
-          type: metadata?.type ?? null,
-          page_kind: metadata?.page_kind ?? 'canonical',
-          summary: metadata?.summary ?? '',
-          frontmatter_json: metadata?.frontmatter_json,
-          updated_at: metadata?.updated_at ?? null,
-          snippet: row.input_text.slice(0, 240),
-          embedding_key: row.embedding_key,
-          embedding_text: row.input_text,
-          semantic_score: cosineSimilarity(queryVector, JSON.parse(row.embedding_json)),
-        };
-      })
-      .sort((left, right) => right.semantic_score - left.semantic_score))
-      .slice(0, limit)),
-    skippedReason: null,
-  };
+  // Stream by parent, score each decoded vector against all query variants,
+  // and retain only the best passage per page before applying the global limit.
+  const lists = queryVectors.map(() => []);
+  const winners = queryVectors.map(() => null);
+  let slug = null;
+  function flush() {
+    winners.forEach((winner, i) => {
+      if (!winner) return;
+      const list = lists[i];
+      if (list.length < limit || winner.semantic_score > list.at(-1).semantic_score) {
+        list.push(winner);
+        list.sort((a, b) => b.semantic_score - a.semantic_score);
+        if (list.length > limit) list.pop();
+      }
+      winners[i] = null;
+    });
+  }
+  for (const row of iterateSqliteEmbeddings(db, config.openaiEmbeddingModel)) {
+    if (slug !== row.source_id) flush();
+    slug = row.source_id;
+    const vector = JSON.parse(row.embedding_json);
+    queryVectors.forEach((query, i) => {
+      if (vector.length !== query.length) return;
+      const score = cosineSimilarity(query, vector);
+      if (!winners[i] || score > winners[i].semantic_score) {
+        winners[i] = { slug, semantic_score: score, embedding_key: row.embedding_key,
+          embedding_kind: row.embedding_kind, embedding_text: row.input_text, snippet: row.input_text.slice(0, 240) };
+      }
+    });
+  }
+  flush();
+  const slugs = [...new Set(lists.flat().map(row => row.slug))];
+  const metadata = new Map((await getPagesBySlugs(db, slugs)).map(row => [row.slug, row]));
+  for (const row of lists.flat()) {
+    const page = metadata.get(row.slug);
+    Object.assign(row, { title: page?.title ?? row.slug, type: page?.type ?? null,
+      page_kind: page?.page_kind ?? 'canonical', summary: page?.summary ?? '',
+      frontmatter_json: page?.frontmatter_json, updated_at: page?.updated_at ?? null });
+  }
+  return { lists, skippedReason: null };
 }
 
 export function fuseResults(lexical, semantic, limit) {
@@ -582,6 +568,7 @@ function fuseRankedLists(lists, limit) {
         if (!existing.frontmatter_json && row.frontmatter_json) existing.frontmatter_json = row.frontmatter_json;
         if (!existing.updated_at && row.updated_at) existing.updated_at = row.updated_at;
         if (source === 'semantic' && (!existing.embedding_key || Number(row.semantic_score ?? 0) > Number(existing.semantic_score ?? 0))) {
+          existing.embedding_kind = row.embedding_kind;
           existing.embedding_key = row.embedding_key ?? existing.embedding_key ?? null;
           existing.embedding_text = row.embedding_text ?? row.snippet ?? existing.embedding_text ?? '';
           existing.semantic_score = Number(row.semantic_score ?? existing.semantic_score ?? 0);
@@ -600,6 +587,7 @@ function fuseRankedLists(lists, limit) {
           frontmatter_json: row.frontmatter_json,
           updated_at: row.updated_at ?? null,
           snippet: row.snippet ?? '',
+          embedding_kind: row.embedding_kind ?? null,
           embedding_key: row.embedding_key ?? null,
           embedding_text: row.embedding_text ?? row.snippet ?? '',
           score: contribution,

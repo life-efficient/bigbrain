@@ -5,65 +5,100 @@ import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import {
   deletePageIndex,
-  FULL_DOCUMENT_EMBEDDING_KEY,
-  FULL_DOCUMENT_EMBEDDING_KIND,
-  FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION,
-  getEmbeddingRecords,
   listPageSlugs,
   openDatabase,
-  PAGE_EMBEDDING_SOURCE_TYPE,
   replaceLinksForPage,
   replacePageIndex,
   snapshotSqliteLinks,
   snapshotSqliteSearchIndex,
-  upsertFullDocumentEmbeddingForPage,
 } from './db.js';
 import { isAttachmentSidecarPath, isExcludedPath, matchesIncludeGlobs, shouldSkipSystemPath } from './file-selection.js';
 import { isBrainProfileDocument } from './brain-profile.js';
-import { buildFullDocumentEmbeddingInput } from './embedding-payload.js';
+import { planEmbeddings, generateEmbeddings, commitEmbeddings } from './embedding-index.js';
+import { withWriterLock } from './content-writer.js';
 import { embedTexts } from './openai.js';
 import { extractLinks, parseMarkdownPage, slugFromPath } from './markdown.js';
 import { latestTimelineDate } from './timeline.js';
 
-export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, embedder = embedTexts } = {}) {
+export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, embedder = embedTexts, changedPaths = null } = {}) {
   const db = await openDatabase(config);
   try {
-    const files = await collectMarkdownFiles(config);
-    const knownSlugs = new Set();
-    const pages = [];
-
-    for (const fullPath of files) {
-      const slug = slugFromPath(config.brainDir, fullPath);
-      const fileStat = await fs.stat(fullPath);
-      const raw = await fs.readFile(fullPath, 'utf8');
-      if (slug === 'BRAIN' && isBrainProfileDocument(raw)) continue;
-      const parsed = parseMarkdownPage(raw, slug);
-      parsed.pageKind = isAttachmentSidecarPath(relativePath(config.brainDir, fullPath)) ? 'attachment' : 'canonical';
-      parsed.path = fullPath;
-      parsed.updatedAt = latestTimelineDate(parsed.timeline_entries) || fileStat.mtime.toISOString();
-      parsed.contentHash = sha256(raw);
-      parsed.links = extractLinks(raw, slug);
-      knownSlugs.add(slug);
-      pages.push(parsed);
-    }
-
-  for (const indexedSlug of await listPageSlugs(db)) {
-    if (!knownSlugs.has(indexedSlug)) await deletePageIndex(db, indexedSlug);
+    const { pages, totals } = await withWriterLock(config, () => indexPages(db, config, changedPaths), 'index');
+    return await refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, partial: changedPaths !== null });
+  } finally {
+    await db.close?.();
   }
+}
 
-  const searchIndexSnapshot = await snapshotSqliteSearchIndex(db);
-  for (let i = 0; i < pages.length; i += 1) {
-    await replacePageIndex(db, pages[i], { searchIndexSnapshot });
-    if (i % 25 === 24) await yieldToEventLoop();
+async function indexPages(db, config, changedPaths) {
+  const partial = changedPaths !== null;
+  const selected = partial ? await selectChangedPaths(config, changedPaths) : null;
+  const files = selected ? selected.files : await collectMarkdownFiles(config);
+  const indexed = await listPageSlugs(db);
+  const knownSlugs = new Set(partial ? indexed : []);
+  for (const slug of selected?.slugs ?? []) knownSlugs.delete(slug);
+  const pages = [];
+  for (const fullPath of files) {
+    const slug = slugFromPath(config.brainDir, fullPath);
+    const fileStat = await fs.stat(fullPath);
+    const raw = await fs.readFile(fullPath, 'utf8');
+    if (slug === 'BRAIN' && isBrainProfileDocument(raw)) continue;
+    const parsed = parseMarkdownPage(raw, slug);
+    parsed.pageKind = isAttachmentSidecarPath(relativePath(config.brainDir, fullPath)) ? 'attachment' : 'canonical';
+    parsed.path = fullPath;
+    parsed.updatedAt = latestTimelineDate(parsed.timeline_entries) || fileStat.mtime.toISOString();
+    parsed.contentHash = sha256(raw);
+    parsed.links = extractLinks(raw, slug);
+    knownSlugs.add(slug);
+    pages.push(parsed);
   }
-  // Always recompute links, including unchanged files: parser and target changes matter.
-  const linkSnapshot = snapshotSqliteLinks(db);
-  for (let i = 0; i < pages.length; i += 1) {
-    const page = pages[i];
+  for (const slug of indexed) if (!knownSlugs.has(slug)) await deletePageIndex(db, slug);
+  const searchIndexSnapshot = partial ? null : await snapshotSqliteSearchIndex(db);
+  const linkSnapshot = partial ? null : snapshotSqliteLinks(db);
+  for (const [i, page] of pages.entries()) {
+    await replacePageIndex(db, page, { searchIndexSnapshot });
     await replaceLinksForPage(db, page.slug, page.links, knownSlugs, { linkSnapshot });
     if (i % 25 === 24) await yieldToEventLoop();
   }
+  for (const slug of selected?.slugs ?? []) {
+    if (db.backend === 'postgres') await db.query('UPDATE links SET is_resolved=$1 WHERE to_slug=$2', [knownSlugs.has(slug), slug]);
+    else db.raw.prepare('UPDATE links SET is_resolved=? WHERE to_slug=?').run(Number(knownSlugs.has(slug)), slug);
+  }
+  const count = 'SELECT count(*) AS total FROM links';
+  const totalLinks = partial
+    ? Number(db.backend === 'postgres' ? (await db.query(count)).rows[0].total : db.raw.prepare(count).get().total)
+    : pages.reduce((sum, page) => sum + page.links.length, 0);
+  return { pages, totals: { pages: knownSlugs.size, links: totalLinks } };
+}
 
+async function selectChangedPaths(config, paths) {
+  if (!Array.isArray(paths)) throw new TypeError('changedPaths must be an array of Markdown paths.');
+  const files = [];
+  const slugs = new Set();
+  for (const name of new Set(paths)) {
+    const full = path.resolve(config.brainDir, name);
+    const relative = relativePath(config.brainDir, full);
+    if (!relative.endsWith('.md') || relative.startsWith('../') || path.isAbsolute(relative)) throw new Error('Invalid changed page path.');
+    const slug = slugFromPath(config.brainDir, full);
+    if (slugs.has(slug)) continue;
+    slugs.add(slug);
+    if (shouldSkipSystemPath(relative) || !matchesIncludeGlobs(relative, config.includeGlobs)
+      || (!isAttachmentSidecarPath(relative) && isExcludedPath(full, relative, config.excludeGlobs, config.tasksFile))) continue;
+    let current = config.brainDir;
+    for (const part of relative.split('/')) {
+      current = path.join(current, part);
+      const stat = await fs.lstat(current).catch(error => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (!stat || stat.isSymbolicLink()) break;
+      if (current === full && stat.isFile()) files.push(full);
+    }
+  }
+  return { files, slugs };
+}
+
+async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, partial }) {
   const embeddingSelection = {
     pages_scanned: pages.length,
     pages_unchanged: 0,
@@ -74,18 +109,19 @@ export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, e
   };
   const pagesNeedingEmbeddings = [];
   for (const page of pages) {
-    const refresh = await embeddingRefreshStatus(db, page, config.openaiEmbeddingModel);
-    if (!refresh.needsRefresh) {
+    const refresh = await planEmbeddings(db, page, config.openaiEmbeddingModel);
+    await commitEmbeddings(db, refresh);
+    if (!refresh.pending.length) {
       embeddingSelection.pages_unchanged += 1;
       continue;
     }
     if (refresh.reason === 'missing') embeddingSelection.pages_missing_embeddings += 1;
     if (refresh.reason === 'model_changed') embeddingSelection.pages_model_changed += 1;
     if (refresh.reason === 'content_changed') embeddingSelection.pages_content_changed += 1;
-    pagesNeedingEmbeddings.push(page);
+    pagesNeedingEmbeddings.push(refresh);
   }
   embeddingSelection.pages_selected_for_embedding = pagesNeedingEmbeddings.length;
-  const embeddingsNeeded = pagesNeedingEmbeddings.length;
+  const embeddingsNeeded = pagesNeedingEmbeddings.reduce((sum, plan) => sum + plan.pending.length, 0);
   const maxEmbeddingPagesPerSync = Number.isInteger(config.maxEmbeddingPagesPerSync) && config.maxEmbeddingPagesPerSync > 0
     ? config.maxEmbeddingPagesPerSync
     : Number.POSITIVE_INFINITY;
@@ -101,32 +137,19 @@ export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, e
   let embeddingsGenerated = 0;
   const embeddingFailures = [];
 
-  if (apiKey && pagesAttemptedForEmbedding.length > 0) {
-    for (const page of pagesAttemptedForEmbedding) {
-      const inputText = buildFullDocumentEmbeddingInput(page);
-      try {
-        const vectors = await embedder([inputText], config.openaiEmbeddingModel, apiKey);
-        const vector = vectors[0];
-        if (!Array.isArray(vector) || vector.length === 0) {
-          throw new Error('Embedding provider returned no vector for the full document.');
-        }
-        await upsertFullDocumentEmbeddingForPage(db, {
-          pageSlug: page.slug,
-          inputText,
-          model: config.openaiEmbeddingModel,
-          vector,
-        });
-        embeddingsGenerated += 1;
-      } catch (error) {
-        embeddingFailures.push({
-          page_slug: page.slug,
-          embedding_count: 1,
-          chunk_count: 1,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+  for (const plan of pagesAttemptedForEmbedding) {
+    try {
+      await generateEmbeddings(plan, embedder, apiKey);
+      await commitEmbeddings(db, plan, { includeGenerated: true });
+      embeddingsGenerated += plan.pending.length;
+    } catch (error) {
+      embeddingFailures.push({
+        page_slug: plan.page.slug,
+        embedding_count: plan.pending.length,
+        chunk_count: plan.pending.length,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
-
   }
 
   const pagesWithFailedEmbeddings = embeddingFailures.length;
@@ -135,10 +158,11 @@ export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, e
     ? pagesWithFailedEmbeddings
     : pagesNeedingEmbeddings.length;
   const outstandingEmbeddings = apiKey && !embeddingBatchGuardTriggered
-    ? embeddingFailures.length
+    ? embeddingsNeeded - embeddingsGenerated
     : embeddingsNeeded;
 
-  const report = {
+  return {
+    partial,
     indexed_pages: pages.length,
     indexed_links: pages.reduce((sum, page) => sum + page.links.length, 0),
     embeddings_generated: pagesWithGeneratedEmbeddings,
@@ -155,10 +179,7 @@ export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, e
       skipped_embeddings: embeddingBatchGuardTriggered ? embeddingsNeeded : 0,
       skipped_chunks: embeddingBatchGuardTriggered ? embeddingsNeeded : 0,
     },
-    index_totals_after_sync: {
-      pages: pages.length,
-      links: pages.reduce((sum, page) => sum + page.links.length, 0),
-    },
+    index_totals_after_sync: totals,
     outstanding_work: {
       pages_needing_embeddings: outstandingPagesNeedingEmbeddings,
       embeddings_pending: outstandingEmbeddings,
@@ -174,34 +195,9 @@ export async function syncBrain({ config, apiKey = process.env.OPENAI_API_KEY, e
       pages_embedding_skipped_by_guard: embeddingBatchGuardTriggered ? pagesNeedingEmbeddings.length : 0,
     },
   };
-    return report;
-  } catch (error) {
-    throw error;
-  } finally {
-    await db.close?.();
-  }
 }
 
 export { buildFullDocumentEmbeddingInput } from './embedding-payload.js';
-
-async function embeddingRefreshStatus(db, page, model) {
-  const expectedInput = buildFullDocumentEmbeddingInput(page);
-  const existing = await getEmbeddingRecords(db, {
-    sourceType: PAGE_EMBEDDING_SOURCE_TYPE,
-    sourceId: page.slug,
-    embeddingKind: FULL_DOCUMENT_EMBEDDING_KIND,
-  });
-  if (existing.length === 0) return { needsRefresh: true, reason: 'missing' };
-  if (existing.length !== 1) return { needsRefresh: true, reason: 'content_changed' };
-  const current = existing.find((row) => row.embedding_key === FULL_DOCUMENT_EMBEDDING_KEY);
-  if (!current) return { needsRefresh: true, reason: 'content_changed' };
-  if (current.embedding_model !== model) return { needsRefresh: true, reason: 'model_changed' };
-  if (Number(current.payload_version) !== FULL_DOCUMENT_EMBEDDING_PAYLOAD_VERSION
-    || current.input_hash !== sha256(expectedInput)) {
-    return { needsRefresh: true, reason: 'content_changed' };
-  }
-  return { needsRefresh: false, reason: 'up_to_date' };
-}
 
 async function collectMarkdownFiles(config) {
   const files = [];
