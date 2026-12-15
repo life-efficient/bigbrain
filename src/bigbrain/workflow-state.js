@@ -14,12 +14,12 @@ const tables = {
   shared_group_pages: 'group_slug page_slug sort_order label public_summary raw_files_json',
   overlay_records: 'owner_key overlay_id record_type scope_key data_json schema_version created_at updated_at',
   automation_state: 'name last_run_at last_success_at last_status cursor_json',
-  task_write_receipts: 'operation_key receipt_json',
+  write_receipts: 'operation_key receipt_json',
 };
 const names = Object.keys(tables);
 const format = 'bigbrain-workflow-v1';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const receiptSchema = 'CREATE TABLE IF NOT EXISTS task_write_receipts (operation_key TEXT PRIMARY KEY, receipt_json TEXT NOT NULL)';
+const receiptSchema = 'CREATE TABLE IF NOT EXISTS write_receipts (operation_key TEXT PRIMARY KEY, receipt_json TEXT NOT NULL)';
 
 function normalize(value, key, pg) {
   if (value == null) return null;
@@ -42,10 +42,10 @@ async function snapshot(tx) {
   const result = {};
   const pg = tx.backend === 'postgres';
   for (const name of names) {
-    if (name === 'task_write_receipts') {
+    if (name === 'write_receipts') {
       const exists = await rows(tx, pg
-        ? "SELECT 1 WHERE to_regclass('task_write_receipts') IS NOT NULL"
-        : "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_write_receipts'");
+        ? "SELECT 1 WHERE to_regclass('write_receipts') IS NOT NULL"
+        : "SELECT 1 FROM sqlite_master WHERE type='table' AND name='write_receipts'");
       if (!exists.length) {
         result[name] = [];
         continue;

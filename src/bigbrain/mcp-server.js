@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 
-import { runTaskWrite } from './task-write.js';
+import { runRecordedWrite } from './write-receipts.js';
 import { DEFAULT_RAW_FILE_MAX_BYTES } from './constants.js';
 import { callSubstackLedger, substackLedgerInputSchema, substackWorkflow } from './substack-mcp.js';
 import { callRssLedger, rssLedgerInputSchema, rssWorkflow } from './rss-mcp.js';
@@ -446,7 +446,7 @@ async function callTool({ config, params, gitBackupEnabled, actor, authConfig, r
       } catch (error) {
         const value = result.structuredContent;
         if (value?.receipt?.status !== 'saved') throw error;
-        console.warn('BigBrain saved a task but could not record its audit entry.');
+        console.warn('BigBrain saved a change but could not record its audit entry.');
         return toolJson({ ...value, receipt: { ...value.receipt, audit: 'pending' } });
       }
     }
@@ -860,22 +860,9 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
       await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
       return toolJson(rawFile);
     }
-    case 'create_page': {
-      const frontmatter = normalizeCreatePageFrontmatter(args.frontmatter);
-      const page = await createBrainPage({
-        config,
-        pagePath: args.path,
-        title: args.title,
-        compiledTruth: args.compiled_truth ?? args.body,
-        summary: args.summary,
-        timelineEntry: timelineForMutation(args, actor),
-        timelineSignificance: args.significance,
-        frontmatter,
-        domains: args.domains,
-        images: args.images,
-      });
-      return finishPage(page);
-    }
+    case 'create_page':
+    case 'update_page':
+      return toolJson(await toolPageWrite({ config, name, args, actor, gitBackupEnabled }));
     case 'create_raw_file_with_page': {
       const result = await createRawFileWithPage({
         config,
@@ -983,19 +970,6 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         timelineEntry: timelineForMutation(args, actor),
       });
       return finishPage(page, page, [page.previous_path, page.path, ...page.changed_pages]);
-    }
-    case 'update_page': {
-      const page = await updateBrainPage({
-        config,
-        expectedRevision: args.expected_revision,
-        pagePath: args.path,
-        compiledTruth: args.compiled_truth ?? args.body,
-        summary: args.summary,
-        timelineEntry: timelineForMutation(args, actor),
-        timelineSignificance: args.significance,
-        frontmatterValues: updatePageFrontmatterValues(args),
-      });
-      return finishPage(page);
     }
     case 'attach_page_images': {
       const page = await updateBrainPageImages({
@@ -1447,12 +1421,45 @@ async function toolTasksHygiene(config, args, actor, authConfig) {
   }
 }
 
+async function toolPageWrite({ config, name, args, actor, gitBackupEnabled }) {
+  const db = await openDatabase(config);
+  try {
+    const create = name === 'create_page';
+    const write = create ? createBrainPage : updateBrainPage;
+    const result = await runRecordedWrite({
+      config, db, actor, name, args,
+      apply: beforeWrite => write({
+        config, beforeWrite, pagePath: args.path,
+        compiledTruth: args.compiled_truth ?? args.body,
+        summary: args.summary,
+        timelineEntry: timelineForMutation(args, actor),
+        timelineSignificance: args.significance,
+        ...(create ? {
+          title: args.title, domains: args.domains, images: args.images,
+          frontmatter: normalizeCreatePageFrontmatter(args.frontmatter),
+        } : {
+          expectedRevision: args.expected_revision,
+          frontmatterValues: updatePageFrontmatterValues(args),
+        }),
+      }),
+      read: pagePath => readBrainPage({ config, pagePath }),
+      index: path => syncBrain({ config, changedPaths: [path] }),
+      backup: gitBackupEnabled && canRunGitBackup(actor) ? () => backupGitChanges(config, args.commit_message) : null,
+    });
+    const page_health = await quickPageHealthCheck({ config, pagePath: result.path })
+      .catch(() => ({ ok: false, error: 'Page check unavailable.' }));
+    return { ...result, page_health };
+  } finally {
+    await db.close();
+  }
+}
+
 async function toolTaskWrite({ config, name, args, actor, authConfig, gitBackupEnabled }) {
   const db = await openDatabase(config);
   try {
     const create = name === 'tasks/create';
     const write = create ? createTaskPage : updateTaskPage;
-    return await runTaskWrite({
+    return await runRecordedWrite({
       config, db, actor, name, args,
       apply: (beforeWrite, retryPath) => write({
         config, db, beforeWrite,
@@ -2412,6 +2419,7 @@ function toolDefinitions(config = null) {
       inputSchema: {
         type: 'object',
         properties: {
+          operation_id: operationIdField(),
           ...mutationProperties(),
           path: { type: 'string' },
           title: { type: 'string' },
@@ -2549,6 +2557,7 @@ function toolDefinitions(config = null) {
       inputSchema: {
         type: 'object',
         properties: {
+          operation_id: operationIdField(),
           ...mutationProperties(),
           expected_revision: revisionField(),
           path: { type: 'string' },
@@ -3845,12 +3854,16 @@ function sharedGroupWriteSchema() {
   };
 }
 
+function operationIdField() {
+  return { type: 'string', minLength: 1, maxLength: 200, description: 'Stable ID for this single change. Retry the same request with this ID to finish pending steps without repeating the edit. Defaults to a hash of the request including source metadata.' };
+}
+
 function taskWriteSchema({ requireBody = false, update = false } = {}) {
   return {
     type: 'object',
     properties: {
       ...mutationProperties(),
-      operation_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Stable ID for this single change. Retry the same request with this ID to finish pending steps without repeating the edit. Defaults to a hash of the request including source metadata.' },
+      operation_id: operationIdField(),
       ...(update ? { expected_revision: revisionField() } : {}),
       path: { type: 'string', description: update ? 'Existing task path under tasks/.' : 'Optional destination path under tasks/.' },
       title: { type: 'string' },

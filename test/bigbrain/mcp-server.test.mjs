@@ -3105,3 +3105,29 @@ test('a passage from an oversized semantic result can be read independently at i
   await fs.appendFile(file, 'New revision.\n');
   assert.match((await read()).error.message, /Page changed/);
 });
+
+test('MCP page operation receipts survive restart and reject reuse for a different edit', async t => {
+  const fixture = await createFixture('bigbrain-page-receipt-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  const start = () => startMcpServer({ config, host: '127.0.0.1', port: 0, authToken: 'secret', syncIntervalMs: 0 });
+  let running = await start();
+  t.after(() => running.close());
+  const invoke = (name, args) => rpc(running.url, 'tools/call', { name, arguments: { path: 'people/example', ...args } }, 'secret');
+  const create = () => invoke('create_page', { operation_id: 'one', title: 'Example', body: 'An example.', timeline_entry: 'Started.' });
+  const first = (await create()).result.structuredContent;
+  assert.equal(first.receipt.replayed, false);
+  await running.close();
+  running = await start();
+  const again = (await create()).result.structuredContent;
+  assert.equal(again.receipt.replayed, true);
+  assert.equal(again.page_id, first.page_id);
+  const update = { operation_id: 'two', expected_revision: first.revision, body: 'Changed.', timeline_entry: 'Updated.' };
+  const changed = (await invoke('update_page', update)).result.structuredContent;
+  const replay = (await invoke('update_page', update)).result.structuredContent;
+  assert.equal(changed.revision, replay.revision);
+  assert.equal(replay.timeline_entries.length, 2);
+  assert.equal(replay.receipt.index, 'complete');
+  assert.equal(replay.receipt.provenance, 'complete');
+  assert.match((await invoke('update_page', { ...update, body: 'Conflict.' })).error.message, /different change/);
+});

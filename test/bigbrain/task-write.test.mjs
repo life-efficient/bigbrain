@@ -6,7 +6,7 @@ import test from 'node:test';
 import { initializeBrainHome, loadConfig } from '../../src/bigbrain/config.js';
 import { openDatabase, listPageProvenance } from '../../src/bigbrain/db.js';
 import { createTaskPage, getTaskPage, updateTaskPage } from '../../src/bigbrain/task-ops.js';
-import { runTaskWrite } from '../../src/bigbrain/task-write.js';
+import { runRecordedWrite } from '../../src/bigbrain/write-receipts.js';
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-task-writes-'));
@@ -32,7 +32,7 @@ test('a saved task survives failed maintenance and replays only unfinished steps
   const options = await fixture(t);
   let backups = 0;
   const fail = async () => { throw new Error('offline'); };
-  const first = await runTaskWrite({ ...options, backup: fail, index: fail, record: fail });
+  const first = await runRecordedWrite({ ...options, backup: fail, index: fail, record: fail });
   assert.equal(first.receipt.status, 'saved');
   assert.equal(first.receipt.backup, 'pending');
   assert.equal(first.receipt.index, 'pending');
@@ -41,7 +41,7 @@ test('a saved task survives failed maintenance and replays only unfinished steps
   assert.match(first.body, /^# Revised/);
   assert.equal(first.slug, 'tasks/original');
   const backup = async () => { backups += 1; };
-  const retry = await runTaskWrite({ ...options, backup });
+  const retry = await runRecordedWrite({ ...options, backup });
   assert.equal(retry.receipt.replayed, true);
   assert.equal(retry.receipt.index, 'complete');
   assert.equal(retry.receipt.backup, 'complete');
@@ -49,19 +49,19 @@ test('a saved task survives failed maintenance and replays only unfinished steps
   assert.equal(retry.revision, first.revision);
   assert.equal(retry.timeline_entries.filter((entry) => entry.text === 'Changed the title.').length, 1);
   assert.equal((await listPageProvenance(options.db)).length, 1);
-  await runTaskWrite({ ...options, backup });
+  await runRecordedWrite({ ...options, backup });
   assert.equal(backups, 1);
-  await assert.rejects(runTaskWrite({ ...options, args: { ...options.args, title: 'Different' } }), /different change/);
-  await assert.rejects(runTaskWrite({ ...options, args: { ...options.args, operation_id: 'stale' } }), /latest revision/);
+  await assert.rejects(runRecordedWrite({ ...options, args: { ...options.args, title: 'Different' } }), /different change/);
+  await assert.rejects(runRecordedWrite({ ...options, args: { ...options.args, operation_id: 'stale' } }), /latest revision/);
 });
 
 test('a prepared write can be recovered after a committed file replacement', async (t) => {
   const options = await fixture(t);
-  const first = await runTaskWrite(options);
+  const first = await runRecordedWrite(options);
   const db = options.db.raw;
-  const state = JSON.parse(db.prepare('SELECT receipt_json FROM task_write_receipts').get().receipt_json);
-  db.prepare('UPDATE task_write_receipts SET receipt_json=?').run(JSON.stringify({ ...state, status: 'prepared', provenance: 'pending' }));
-  const retry = await runTaskWrite({ ...options, apply: () => assert.fail('duplicate edit') });
+  const state = JSON.parse(db.prepare('SELECT receipt_json FROM write_receipts').get().receipt_json);
+  db.prepare('UPDATE write_receipts SET receipt_json=?').run(JSON.stringify({ ...state, status: 'prepared', provenance: 'pending' }));
+  const retry = await runRecordedWrite({ ...options, apply: () => assert.fail('duplicate edit') });
   assert.equal(retry.receipt.replayed, true);
   assert.equal(retry.receipt.saved_revision, first.revision);
   assert.equal((await listPageProvenance(options.db)).length, 1);
@@ -69,17 +69,17 @@ test('a prepared write can be recovered after a committed file replacement', asy
 
 test('concurrent duplicate requests yield a single revision', async (t) => {
   const options = await fixture(t);
-  const results = await Promise.all([runTaskWrite(options), runTaskWrite(options)]);
+  const results = await Promise.all([runRecordedWrite(options), runRecordedWrite(options)]);
   assert.equal(results[0].revision, results[1].revision);
   assert.equal(results.filter((result) => result.receipt.replayed).length, 1);
 });
 
 test('a missing embedding can be retried without duplicating a successful lexical write', async (t) => {
   const options = await fixture(t);
-  const first = await runTaskWrite({ ...options, index: async () => ({ outstanding_work: { pages_needing_embeddings: 1 } }) });
+  const first = await runRecordedWrite({ ...options, index: async () => ({ outstanding_work: { pages_needing_embeddings: 1 } }) });
   assert.equal(first.receipt.index, 'complete');
   assert.equal(first.receipt.embeddings, 'pending');
-  const second = await runTaskWrite({ ...options, apply: () => assert.fail('duplicate task update') });
+  const second = await runRecordedWrite({ ...options, apply: () => assert.fail('duplicate task update') });
   assert.equal(second.receipt.embeddings, 'complete');
   assert.equal(second.revision, first.revision);
 });
@@ -88,10 +88,10 @@ test('a repeated implicit write cannot silently report success after a different
   const options = await fixture(t);
   delete options.args.expected_revision;
   delete options.args.operation_id;
-  await runTaskWrite(options);
+  await runRecordedWrite(options);
   await updateTaskPage({ config: options.config, db: options.db, path: options.args.path, title: 'Later', timelineEntry: 'Later change.', timelineProvenance: options.args.provenance });
-  await assert.rejects(runTaskWrite(options), /new operation_id/);
-  const next = await runTaskWrite({ ...options, args: { ...options.args, operation_id: 'intentional-repeat' } });
+  await assert.rejects(runRecordedWrite(options), /new operation_id/);
+  const next = await runRecordedWrite({ ...options, args: { ...options.args, operation_id: 'intentional-repeat' } });
   assert.equal(next.title, 'Revised');
   assert.equal(next.receipt.replayed, false);
 });

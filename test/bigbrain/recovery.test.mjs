@@ -116,8 +116,8 @@ test('workflow bundle is private, identity-bound, verified and restores atomical
       INSERT INTO members (email,name,person_slug,role,created_at,updated_at) VALUES ('x@example.test','X','people/example','team',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       INSERT INTO overlay_records VALUES ('local','outreach','record','id','{"z":1,"a":2}',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       INSERT INTO automation_state VALUES ('feed',NULL,NULL,NULL,'{"offset":3}');
-      CREATE TABLE task_write_receipts (operation_key TEXT PRIMARY KEY, receipt_json TEXT NOT NULL);
-      INSERT INTO task_write_receipts VALUES ('key','{"status":"prepared"}');
+      CREATE TABLE write_receipts (operation_key TEXT PRIMARY KEY, receipt_json TEXT NOT NULL);
+      INSERT INTO write_receipts VALUES ('key','{"status":"prepared"}');
       CREATE TABLE mcp_oauth_tokens (token TEXT);
       INSERT INTO mcp_oauth_tokens VALUES ('secret_token');
     `);

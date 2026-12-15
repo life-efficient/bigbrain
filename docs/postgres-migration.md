@@ -90,7 +90,7 @@ Import defaults to a preview. Applying verifies each table before committing.
 Check the restored access rules and public groups before serving traffic.
 
 The bundle includes custom roles and path permissions, membership, shared groups
-and their ordered pages, overlay records, automation cursors and task write
+and their ordered pages, overlay records, automation cursors and page and task write
 receipts. It excludes the index transfer described above, OAuth grants, service
 credentials, device event inboxes and provider ledgers. Keep separate backups
 of those stores and reconnect authentication on the target. For a full

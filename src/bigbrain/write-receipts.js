@@ -10,9 +10,9 @@ function fingerprint(value) {
 }
 
 async function receiptStore(db, key) {
-  const schema = 'CREATE TABLE IF NOT EXISTS task_write_receipts (operation_key TEXT PRIMARY KEY, receipt_json TEXT NOT NULL)';
-  const select = 'SELECT receipt_json FROM task_write_receipts WHERE operation_key = ';
-  const insert = 'INSERT INTO task_write_receipts (operation_key, receipt_json) VALUES ';
+  const schema = 'CREATE TABLE IF NOT EXISTS write_receipts (operation_key TEXT PRIMARY KEY, receipt_json TEXT NOT NULL)';
+  const select = 'SELECT receipt_json FROM write_receipts WHERE operation_key = ';
+  const insert = 'INSERT INTO write_receipts (operation_key, receipt_json) VALUES ';
   const conflict = ' ON CONFLICT (operation_key) DO UPDATE SET receipt_json = excluded.receipt_json';
   if (db.backend === 'postgres') {
     await db.query(schema);
@@ -43,8 +43,8 @@ async function currentRevision(config, pagePath) {
 
 // Persist the before/after hashes before replacing Markdown. A retry after a
 // crash can distinguish an uncommitted write from a completed replacement.
-// Store no task body in the journal. Retries read the current authorized task.
-export async function runTaskWrite({ config, db, actor, name, args, apply, read, index, backup, record = upsertPageProvenance }) {
+// Keep page content out of the journal. Recheck the page when replaying.
+export async function runRecordedWrite({ config, db, actor, name, args, apply, read, index, backup, record = upsertPageProvenance }) {
   const { operation_id: requested, ...payload } = args;
   if (requested !== undefined && (typeof requested !== 'string' || !requested.trim() || requested.length > 200)) {
     throw new Error('operation_id must be a nonempty string of at most 200 characters.');
@@ -61,19 +61,19 @@ export async function runTaskWrite({ config, db, actor, name, args, apply, read,
     if (state?.status === 'prepared') {
       const revision = await currentRevision(config, state.path);
       if (revision === state.after) state.status = 'saved';
-      else if (revision !== state.before) throw conflict('Task changed after an interrupted write. Review its history before retrying.');
+      else if (revision !== state.before) throw conflict('Page changed after an interrupted write. Review its history before retrying.');
     }
     // A repeated legacy request after another change is ambiguous. Never
-    // silently pretend an earlier task state has just been applied.
+    // silently pretend an earlier page state has just been applied.
     if (state?.status === 'saved' && !requested && !args.expected_revision
       && await currentRevision(config, state.path) !== state.after) {
-      throw conflict('This change was already saved and the task has since changed. Read the task and use a new operation_id for a new edit.');
+      throw conflict('This change was already saved and the page has since changed. Read the page and use a new operation_id for a new edit.');
     }
     const replayed = state?.status === 'saved';
-    let task;
+    let saved;
     if (!replayed) {
       const prepare = async ({ path, before, after }) => {
-        if (state && (state.before !== before || state.path !== path)) throw conflict('The task changed before retry. Read the task again.');
+        if (state && (state.before !== before || state.path !== path)) throw conflict('The page changed before retry. Read the page again.');
         state = {
           path, before, after, digest, status: 'prepared',
           provenance: 'pending', index: 'pending', backup: backup ? 'pending' : 'disabled',
@@ -82,7 +82,7 @@ export async function runTaskWrite({ config, db, actor, name, args, apply, read,
         await store.save(state);
       };
       try {
-        task = await apply(prepare, state?.path);
+        saved = await apply(prepare, state?.path);
       } catch (error) {
         if (!state || await currentRevision(config, state.path) !== state.after) throw error;
       }
@@ -108,7 +108,7 @@ export async function runTaskWrite({ config, db, actor, name, args, apply, read,
       }
     };
     await attempt('provenance', () => record(db, {
-      ...args.provenance, path: state.path, commit_message: args.commit_message,
+      ...args.provenance, ...(args.significance ? { significance: args.significance } : {}), path: state.path, commit_message: args.commit_message,
       received_at: args.provenance.received_at || state.created_at,
     }));
     if (state.embeddings === 'pending') state.index = 'pending';
@@ -117,14 +117,14 @@ export async function runTaskWrite({ config, db, actor, name, args, apply, read,
       state.embeddings = result?.outstanding_work?.pages_needing_embeddings ? 'pending' : 'complete';
     });
     await attempt('backup', backup);
-    if (!task) task = await read(state.path).catch(() => null);
+    if (!saved) saved = await read(state.path).catch(() => null);
     return {
-      ...(task || { path: state.path }),
+      ...(saved || { path: state.path }),
       receipt: {
         operation_id: id, saved_revision: state.after, status: 'saved', replayed,
         provenance: state.provenance, index: state.index, embeddings: state.embeddings || 'pending', backup: state.backup,
         ...(!persisted ? { journal: 'pending' } : {}),
       },
     };
-  }, 'task-' + key.slice(0, 2));
+  }, 'operation-' + key.slice(0, 2));
 }
