@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { withDatabaseTransaction } from './database-transaction.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -29,8 +30,13 @@ export async function openDatabase(config, { readOnly = false } = {}) {
   }
   await fs.mkdir(path.dirname(config.sqlitePath), { recursive: true });
   const db = new DatabaseSync(config.sqlitePath, { timeout: 15_000 });
-  initializeSqliteSchema(db);
-  return { backend: 'sqlite', raw: db };
+  try {
+    initializeSqliteSchema(db);
+    return { backend: 'sqlite', raw: db, close: () => db.close() };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 export async function closePostgresPools() {
@@ -1304,6 +1310,14 @@ export async function upsertSharedGroup(db, input) {
   const visibility = normalizeSharedGroupVisibility(input?.visibility);
   const pages = normalizeSharedGroupPages(input?.pages || input?.page_slugs || []);
   if (!pages.length) throw new Error('Shared group requires at least one page.');
+  return withDatabaseTransaction(db, (tx) => replaceSharedGroup(tx, { slug, title, description, visibility, pages, input }));
+}
+
+async function replaceSharedGroup(db, { slug, title, description, visibility, pages, input }) {
+  if (db.backend === 'postgres') {
+    // Serialize redirect merging even when the group does not yet exist.
+    await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [slug]);
+  }
   await assertSharedGroupPagesExist(db, pages.map((page) => page.page_slug));
   const existing = await getSharedGroup(db, slug, { includePages: false });
   const now = new Date().toISOString();
