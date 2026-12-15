@@ -16,7 +16,7 @@ MCP access, and a dashboard.
 The easiest setup is agent-led. Copy this into Codex or Claude Code:
 
 ```text
-Install and set up BigBrain v0.17.0 by following https://github.com/life-efficient/bigbrain/blob/v0.17.0/INSTALL_FOR_AGENTS.md.
+Install and set up BigBrain v1.0.1 by following https://github.com/life-efficient/bigbrain/blob/v1.0.1/INSTALL_FOR_AGENTS.md.
 ```
 
 Or install it manually:
@@ -48,6 +48,25 @@ alias.
 
 See [`INSTALL_FOR_AGENTS.md`](./INSTALL_FOR_AGENTS.md) for guided setup and
 [`skills/RESOLVER.md`](./skills/RESOLVER.md) for agent skill routing.
+
+## Start the day
+
+The dashboard opens on **Today** with open commitments, items needing review
+and recent changes. Pin another start view in settings. Demo mode uses a
+separate synthetic dataset. Individual dashboard sections can be retried if
+their requests fail.
+
+For MCP page and task creation and updates, supply a unique `operation_id` per
+logical change. Send the same arguments and ID on retry. Check the returned
+`receipt` for saved revision, indexing, embedding, provenance and backup
+status. A pending step can be retried without appending another timeline entry.
+Use `expected_revision` on updates to reject stale edits. New managed pages
+carry a stable `page_id`. Existing pages retain their identity through a
+managed rename without a bulk rewrite.
+
+Use `bigbrain events trace <delivery-id> --json` to inspect delivery status,
+paths and known maintenance outcomes. For migration, keep Markdown and
+attachments together with a separate [workflow state backup](docs/postgres-migration.md).
 
 ## The Two Parts of BigBrain
 
@@ -124,7 +143,7 @@ projection containing:
 - page metadata and searchable text
 - forward links and backlinks
 - lexical search indexes
-- full-document embeddings and vectors
+- revision-checked page, summary, section and timeline embeddings
 - recent activity, health, and automation state
 - member, authentication, and audit state for server deployments
 
@@ -172,11 +191,11 @@ For each request, BigBrain currently:
    `tokenmax` mode. The original query always remains included.
 3. **Runs lexical retrieval** over indexed titles, summaries, compiled truth,
    timelines, and page text.
-4. **Runs semantic retrieval alongside keyword retrieval** by embedding the query and comparing it with
-   stored full-document page embeddings. For SQLite this uses cosine similarity
-   in-process; for Postgres it uses pgvector.
-5. **Keeps one semantic candidate per page**, with a temporary fallback to
-   legacy compiled-truth rows until that page has a full-document embedding.
+4. **Searches page and passage embeddings alongside keyword results.** SQLite
+   computes cosine similarity locally. PostgreSQL uses pgvector.
+5. **Keeps the best semantic match per page.** A matching section or timeline
+   entry can surface its parent even if the page covers many other subjects.
+   Only verified inputs for the indexed revision and configured model qualify.
 6. **Fuses lexical and semantic rankings** using weighted reciprocal-rank
    fusion.
 7. **Adds deterministic boosts** for exact page or slug matches, aliases, title
@@ -193,6 +212,20 @@ For each request, BigBrain currently:
     contiguous ranked prefix within `search_context_max_bytes`. Pages are never
     partially truncated to fit. Full page content appears only in that context,
     not again in lexical, semantic, fused, or explanation diagnostics.
+
+Each fused result includes a page ID and revision. For a semantic match,
+pass its slug as `path`, its `embedding_key` as `passage_key` and its
+`revision` as `expected_revision` to the MCP `read` tool. This returns the
+matching passage even when the parent exceeds the context budget. A changed
+revision requests a new search. Omit the passage key for the full page.
+
+Run `bigbrain sync --no-ai --json` to update the local index and inspect
+`embedding_plan` without calling a provider. The plan reports input counts by
+kind and total UTF-8 bytes. An ordinary sync with an API key may incur charges.
+Sync skips the entire embedding batch when it exceeds either
+`max_embedding_pages_per_sync` (default 1,000) or
+`max_embedding_inputs_per_sync` (default 4,000). Existing compatible vectors
+are reused. See [indexing details](src/bigbrain/README.md#hierarchical-indexing).
 
 Semantic retrieval, reranking, and query expansion require
 `OPENAI_API_KEY`. When those stages are unavailable, BigBrain degrades to

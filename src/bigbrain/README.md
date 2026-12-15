@@ -19,9 +19,8 @@ engine.
      phrasings through `expandQueryVariants()`
 3. Keyword and semantic branches start concurrently after query expansion:
    - lexical retrieval from SQLite FTS5 via `lexicalSearch()` in [db.js](./db.js)
-   - semantic retrieval from stored full-document embeddings
-   - temporary per-page fallback to legacy compiled-truth vectors only where a
-     full-document embedding has not been created yet
+   - semantic retrieval from current page and passage vectors
+   - one winning match per parent page before applying the result limit
    - query-embedding I/O can overlap synchronous SQLite keyword work; SQLite
      CPU work still runs on the same JavaScript thread
    - both branches settle before returning, including on failure, so callers
@@ -270,37 +269,42 @@ embeddings, or the provider are unavailable instead of silently degrading to
 lexical retrieval. `--no-ai` can therefore only be combined with
 `lexical-only`.
 
-### What is deliberately not ported yet
+### Hierarchical indexing
 
-`bigbrain` now stores one `full_document` embedding per page from the title,
-aliases, and complete body after frontmatter, including timeline. It does not
-yet have the hierarchy and ranking machinery needed for more granular
-retrieval. The following are still intentionally absent:
+Each page is the parent of a set of independently reusable inputs. A page up
+to 8,000 UTF-8 bytes of normalized embedding text gets a full-document vector.
+Longer pages use a bounded overview with the title, aliases, summary, outline
+and available opening text. Authored summaries get separate vectors.
+Pages with multiple heading blocks, at least three timeline entries or over
+1,500 bytes also get passages. Section vectors include heading ancestry.
+Timeline entries retain visible date and text. Hidden timeline metadata stays
+out of the payload. Long passages split at UTF-8 character boundaries, preferring
+whitespace. Identical passages on one page share an input.
 
-- summary, section, and timeline-entry embeddings
-- parent-child embedding relationships
-- hierarchical candidate expansion and reranking
-- backlink boosts
-- recency and salience scoring
-- query cache
-- two-pass graph/code expansion
-- engine-level source scoping and multi-source search
+The page slug links child rows to their parent. Child keys include the input
+digest. Sync compares model, payload version, key and input hash, then associates
+unchanged vectors with the current revision. The provider receives batches of
+up to 32 inputs from one page. A late completion checks the indexed revision
+inside the transaction before storing vectors. Search excludes unverified legacy
+rows and outdated representations, even when a refresh is blocked or fails.
 
-Those belong in later expansion work once the local data model supports them.
+On upgrade, run `bigbrain sync --no-ai --json` to reconcile existing vectors
+and review the input budget. This updates local indexes without generating
+vectors. Subsequent AI-enabled syncs use the configured provider and limits.
+Page and task writes index changed paths and inbound link resolution together.
+Full sync still discovers external file changes and repairs derived indexes.
 
-### Why this stays narrow
-
-The goal here is to keep retrieval useful while preserving a simple local
-index.
-
-That means:
-
-- add retrieval logic only when it is self-contained
-- avoid bringing in unrelated engine, auth, cache, or graph code
-- keep the search path understandable from this directory alone
+Semantic retrieval selects the strongest passage or root per parent. SQLite
+streams vectors ordered by source, scoring every query variant with one decode.
+PostgreSQL selects the closest match per page before applying the global limit.
+Whole-page reranking and context packing retain their original byte budgets.
+For a narrower read, use the fused result's embedding key and revision with
+the MCP read tool. The runtime rebuilds the requested text from current Markdown.
 
 ### Relevant files
 
+- [embedding-payload.js](./embedding-payload.js) builds page and passage inputs.
+- [embedding-index.js](./embedding-index.js) plans, generates and verifies revisions.
 - [search.js](./search.js): retrieval orchestration, expansion, weighted RRF, and bounded whole-page context
 - [openai.js](./openai.js): embeddings, optional query expansion, and reranking
 - [db.js](./db.js): FTS5 lookup and page metadata access for ranking
