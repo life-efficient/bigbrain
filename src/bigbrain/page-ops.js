@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
-import { createHash } from 'node:crypto';
+import { assertRevision, atomicWrite, contentRevision, serializedWrite } from './content-writer.js';
 
 import { DEFAULT_RAW_FILE_MAX_BYTES } from './constants.js';
 import { assertRegisteredPageDomains } from './domains.js';
@@ -112,6 +111,7 @@ export async function readBrainPage({ config, pagePath }) {
   const parts = splitPageMarkdown(markdown);
   return {
     path: relative,
+    revision: contentRevision(markdown),
     slug: relative.replace(/\.md$/i, ''),
     title: parsed.title,
     type: parsed.type,
@@ -152,8 +152,11 @@ export async function quickPageHealthCheck({ config, pagePath }) {
   };
 }
 
-export async function createBrainPage({
+export const createBrainPage = serializedWrite(createBrainPageLocked);
+
+async function createBrainPageLocked({
   config,
+  beforeWrite,
   pagePath,
   title,
   compiledTruth = undefined,
@@ -213,11 +216,14 @@ export async function createBrainPage({
   });
 
   await fs.mkdir(path.dirname(fullPath), { recursive: true });
-  await fs.writeFile(fullPath, markdown, 'utf8');
+  if (beforeWrite) await beforeWrite({ path: relative, before: null, after: contentRevision(markdown) });
+  await atomicWrite(fullPath, markdown, { create: true });
   return readBrainPage({ config, pagePath: relative });
 }
 
-export async function createRawFileWithPage({
+export const createRawFileWithPage = serializedWrite(createRawFileWithPageLocked);
+
+async function createRawFileWithPageLocked({
   config,
   rawPath,
   rawContentBase64,
@@ -252,9 +258,9 @@ export async function createRawFileWithPage({
   assertWritablePageBody(pageBody);
 
   await fs.mkdir(path.dirname(rawFullPath), { recursive: true });
-  await fs.writeFile(rawFullPath, rawBytes);
+  await atomicWrite(rawFullPath, rawBytes, { create: true });
   try {
-    const page = await createBrainPage({
+    const page = await createBrainPageLocked({
       config,
       pagePath: pageRelative,
       title,
@@ -284,7 +290,9 @@ export async function createRawFileWithPage({
   }
 }
 
-export async function createRawFile({
+export const createRawFile = serializedWrite(createRawFileLocked);
+
+async function createRawFileLocked({
   config,
   rawPath,
   rawContentBase64,
@@ -297,7 +305,7 @@ export async function createRawFile({
   const rawBytes = decodeRawContent({ rawContentBase64, rawContentText });
   assertRawFileSize(rawBytes, config);
   await fs.mkdir(path.dirname(rawFullPath), { recursive: true });
-  await fs.writeFile(rawFullPath, rawBytes);
+  await atomicWrite(rawFullPath, rawBytes, { create: true });
   return rawFileMetadata(config, rawRelative, { mimeType });
 }
 
@@ -313,7 +321,9 @@ export async function readRawFile({ config, rawPath }) {
   };
 }
 
-export async function updateRawFile({
+export const updateRawFile = serializedWrite(updateRawFileLocked);
+
+async function updateRawFileLocked({
   config,
   rawPath,
   rawContentBase64,
@@ -326,11 +336,13 @@ export async function updateRawFile({
   if (!stats.isFile()) throw new Error(`Raw file is not a file: ${rawRelative}`);
   const rawBytes = decodeRawContent({ rawContentBase64, rawContentText });
   assertRawFileSize(rawBytes, config);
-  await fs.writeFile(rawFullPath, rawBytes);
+  await atomicWrite(rawFullPath, rawBytes);
   return rawFileMetadata(config, rawRelative, { mimeType });
 }
 
-export async function renameRawFile({
+export const renameRawFile = serializedWrite(renameRawFileLocked);
+
+async function renameRawFileLocked({
   config,
   fromRawPath,
   toRawPath,
@@ -369,7 +381,9 @@ export async function renameRawFile({
   };
 }
 
-export async function deleteRawFile({ config, rawPath }) {
+export const deleteRawFile = serializedWrite(deleteRawFileLocked);
+
+async function deleteRawFileLocked({ config, rawPath }) {
   const rawRelative = normalizeRawPath(rawPath);
   const rawFullPath = safeBrainPath(config.brainDir, rawRelative);
   const stats = await fs.stat(rawFullPath);
@@ -399,20 +413,22 @@ export async function listRawFiles({
   return normalizedLimit === null ? entries : entries.slice(0, normalizedLimit);
 }
 
-export async function updateBrainPage({ config, pagePath, compiledTruth = undefined, body = undefined, summary = undefined, timelineEntry, timelineEntries = null, timelineProvenance = null, timelineSignificance = null, frontmatterValues = {}, validateExisting = null, afterWrite = null }) {
+export const updateBrainPage = serializedWrite(updateBrainPageLocked);
+
+async function updateBrainPageLocked({ config, expectedRevision, pagePath, compiledTruth = undefined, body = undefined, summary = undefined, timelineEntry, timelineEntries = null, timelineProvenance = null, timelineSignificance = null, frontmatterValues = {}, validateExisting = null, beforeWrite = null, afterWrite = null }) {
   const relative = normalizePagePath(pagePath);
   assertAllowedPagePath(relative);
-  return withPageWriteLock(config, relative, async () => {
-    const existing = await readBrainPage({ config, pagePath: relative });
-    if (validateExisting) await validateExisting(existing);
-    const currentBody = compiledTruth ?? body ?? existing.body;
-    assertWritablePageBody(currentBody);
-    const now = new Date().toISOString();
-    const timelineInput = withTimelineProvenance(timelineEntries ?? timelineEntry, timelineProvenance);
-    const nextTimeline = appendTimelineEntries(existing.timeline, timelineInput, {
-      recordedAt: now,
-      significance: timelineSignificance,
-      requireProvenance: true,
+  const existing = await readBrainPage({ config, pagePath: relative });
+  assertRevision(expectedRevision, existing.revision);
+  if (validateExisting) await validateExisting(existing);
+  const currentBody = compiledTruth ?? body ?? existing.body;
+  assertWritablePageBody(currentBody);
+  const now = new Date().toISOString();
+  const timelineInput = withTimelineProvenance(timelineEntries ?? timelineEntry, timelineProvenance);
+  const nextTimeline = appendTimelineEntries(existing.timeline, timelineInput, {
+    recordedAt: now,
+    significance: timelineSignificance,
+    requireProvenance: true,
   });
   const nextFrontmatterValues = { ...(frontmatterValues || {}) };
   if (summary !== undefined && nextFrontmatterValues.summary !== undefined && String(summary).trim() !== String(nextFrontmatterValues.summary).trim()) {
@@ -450,17 +466,20 @@ export async function updateBrainPage({ config, pagePath, compiledTruth = undefi
     body: nextFrontmatterValues.title === undefined ? currentBody : replaceLeadingHeading(currentBody, existing.title, nextFrontmatterValues.title),
     timeline: nextTimeline,
   });
-  await fs.writeFile(safeBrainPath(config.brainDir, relative), markdown, 'utf8');
+  if (beforeWrite) await beforeWrite({ path: relative, before: existing.revision, after: contentRevision(markdown) });
+  await atomicWrite(safeBrainPath(config.brainDir, relative), markdown, { expectedRevision: existing.revision });
   const saved = await readBrainPage({ config, pagePath: relative });
   // Let callers refresh derived state before a subsequent page writer can
   // commit a newer version. Callbacks must not recursively write this page.
   if (afterWrite) await afterWrite(saved);
   return saved;
-  });
 }
 
-export async function updateBrainPageImages({
+export const updateBrainPageImages = serializedWrite(updateBrainPageImagesLocked);
+
+async function updateBrainPageImagesLocked({
   config,
+  expectedRevision,
   pagePath,
   images,
   mode = 'append',
@@ -472,6 +491,7 @@ export async function updateBrainPageImages({
   const relative = normalizePagePath(pagePath);
   assertAllowedPagePath(relative);
   const existing = await readBrainPage({ config, pagePath: relative });
+  assertRevision(expectedRevision, existing.revision);
   const normalizedMode = String(mode || 'append').trim().toLowerCase();
   if (!['append', 'replace'].includes(normalizedMode)) throw new Error('Image attachment mode must be append or replace.');
   const currentImages = existing.frontmatter.images === undefined ? [] : existing.frontmatter.images;
@@ -495,7 +515,7 @@ export async function updateBrainPageImages({
       requireProvenance: true,
     }),
   });
-  await fs.writeFile(safeBrainPath(config.brainDir, relative), markdown, 'utf8');
+  await atomicWrite(safeBrainPath(config.brainDir, relative), markdown, { expectedRevision: existing.revision });
   return readBrainPage({ config, pagePath: relative });
 }
 
@@ -540,8 +560,11 @@ export async function normalizePageImages({ config, images }) {
   return normalized;
 }
 
-export async function renameBrainPage({
+export const renameBrainPage = serializedWrite(renameBrainPageLocked);
+
+async function renameBrainPageLocked({
   config,
+  expectedRevision,
   fromPagePath,
   toPagePath,
   title = null,
@@ -563,6 +586,7 @@ export async function renameBrainPage({
   if (await exists(toFullPath)) throw new Error(`Page already exists: ${toRelative}`);
 
   const existing = await readBrainPage({ config, pagePath: fromRelative });
+  assertRevision(expectedRevision, existing.revision);
   const now = new Date().toISOString();
   const timelineInput = withTimelineProvenance(timelineEntries ?? timelineEntry, timelineProvenance);
   const nextTitle = title ? requireNonEmpty(title, 'title') : existing.title;
@@ -590,7 +614,8 @@ export async function renameBrainPage({
   });
 
   await fs.mkdir(path.dirname(toFullPath), { recursive: true });
-  await fs.writeFile(toFullPath, markdown, 'utf8');
+  assertRevision(existing.revision, contentRevision(await fs.readFile(fromFullPath)));
+  await atomicWrite(toFullPath, markdown, { create: true, mode: stats.mode & 0o777 });
   await fs.rm(fromFullPath);
   await pruneEmptyMarkdownParents(config.brainDir, path.dirname(fromFullPath));
   const changed_pages = await rewriteMarkdownReferencesAcrossBrain({
@@ -606,11 +631,14 @@ export async function renameBrainPage({
   };
 }
 
-export async function updatePageVisibility({ config, pagePath, visibility, timelineEntry, timelineEntries = null, timelineProvenance = null, timelineSignificance = null, publicRawFiles, frontmatterValues = {} }) {
+export const updatePageVisibility = serializedWrite(updatePageVisibilityLocked);
+
+async function updatePageVisibilityLocked({ config, expectedRevision, pagePath, visibility, timelineEntry, timelineEntries = null, timelineProvenance = null, timelineSignificance = null, publicRawFiles, frontmatterValues = {} }) {
   const relative = normalizePagePath(pagePath);
   assertAllowedPagePath(relative);
   const nextVisibility = normalizePageVisibility(visibility);
   const existing = await readBrainPage({ config, pagePath: relative });
+  assertRevision(expectedRevision, existing.revision);
   if (nextVisibility === 'public' && isAttachmentSidecarPath(relative)) {
     const rawPath = requireAttachmentRawFile(existing);
     await assertPublicRawFileExists(config, rawPath);
@@ -645,7 +673,7 @@ export async function updatePageVisibility({ config, pagePath, visibility, timel
       requireProvenance: true,
     }),
   });
-  await fs.writeFile(safeBrainPath(config.brainDir, relative), markdown, 'utf8');
+  await atomicWrite(safeBrainPath(config.brainDir, relative), markdown, { expectedRevision: existing.revision });
   return readBrainPage({ config, pagePath: relative });
 }
 
@@ -990,7 +1018,7 @@ async function rewriteMarkdownReferencesAcrossBrain({ config, kind, fromPath, to
       toPath,
     });
     if (next === markdown) continue;
-    await fs.writeFile(file.fullPath, next, 'utf8');
+    await atomicWrite(file.fullPath, next, { expectedRevision: contentRevision(markdown) });
     changed.push(file.relative);
   }
   return changed;
@@ -1250,25 +1278,4 @@ async function exists(fullPath) {
 function requireNonEmpty(value, name) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${name} is required.`);
   return value.trim();
-}
-
-// A filesystem lock also serializes dashboard and MCP writes in separate processes.
-async function withPageWriteLock(config, relative, callback) {
-  const lockRoot = path.join(os.tmpdir(), 'bigbrain-page-write-locks');
-  await fs.mkdir(lockRoot, { recursive: true });
-  const lockPath = path.join(lockRoot, createHash('sha256').update(safeBrainPath(config.brainDir, relative)).digest('hex'));
-  const deadline = Date.now() + 10000;
-  for (;;) {
-    try {
-      await fs.mkdir(lockPath);
-      break;
-    }
-    catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      if (Date.now() >= deadline) throw Object.assign(new Error('Page is being edited. Please retry.'), { statusCode: 409 });
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-  }
-  try { return await callback(); }
-  finally { await fs.rm(lockPath, { recursive: true, force: true }); }
 }

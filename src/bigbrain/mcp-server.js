@@ -987,6 +987,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
     case 'rename_page': {
       const page = await renameBrainPage({
         config,
+        expectedRevision: args.expected_revision,
         fromPagePath: args.from_path,
         toPagePath: args.to_path,
         title: args.title,
@@ -998,6 +999,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
     case 'update_page': {
       const page = await updateBrainPage({
         config,
+        expectedRevision: args.expected_revision,
         pagePath: args.path,
         compiledTruth: args.compiled_truth ?? args.body,
         summary: args.summary,
@@ -1012,6 +1014,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
     case 'attach_page_images': {
       const page = await updateBrainPageImages({
         config,
+        expectedRevision: args.expected_revision,
         pagePath: args.path,
         images: args.images,
         mode: args.mode,
@@ -1026,6 +1029,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
       const visibility = normalizePageVisibility(args.visibility);
       const page = await updatePageVisibility({
         config,
+        expectedRevision: args.expected_revision,
         pagePath: args.path,
         visibility,
         publicRawFiles: args.public_raw_files,
@@ -1261,6 +1265,7 @@ function pageVisibilityToolResponse(page, config, authConfig) {
   return {
     path: page.path,
     slug: page.slug,
+    revision: page.revision,
     title: page.title,
     visibility,
     public_url: publicUrlPath ? absolutePublicUrl(authConfig, publicUrlPath) : null,
@@ -2516,6 +2521,7 @@ function toolDefinitions(config = null) {
         type: 'object',
         properties: {
           ...mutationProperties(),
+          expected_revision: revisionField(),
           from_path: { type: 'string', description: 'Existing markdown page path such as deals/company-specific-teaser.md.' },
           to_path: { type: 'string', description: 'Destination markdown page path such as deals/regional-platform-blind-teaser.md.' },
           title: { type: 'string', description: 'Optional replacement title for the moved page.' },
@@ -2532,6 +2538,7 @@ function toolDefinitions(config = null) {
         type: 'object',
         properties: {
           ...mutationProperties(),
+          expected_revision: revisionField(),
           path: { type: 'string' },
           summary: { type: 'string', description: `Optional replacement summary. ${SUMMARY_GUIDANCE.join(' ')}` },
           compiled_truth: { type: 'string', description: 'Legacy alias for body. Use body for new calls.' },
@@ -2555,6 +2562,7 @@ function toolDefinitions(config = null) {
         type: 'object',
         properties: {
           ...mutationProperties(),
+          expected_revision: revisionField(),
           path: { type: 'string', description: 'Markdown page path such as products/example or concepts/example.md.' },
           images: pageImagesField(),
           mode: { type: 'string', enum: ['append', 'replace'], default: 'append', description: 'append preserves existing image attachments; replace sets the page image list to exactly this array.' },
@@ -3637,11 +3645,16 @@ function tasksHygieneSchema() {
   };
 }
 
+function revisionField() {
+  return { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Revision returned by the last read. Reject this change if the page has since changed.' };
+}
+
 function pageVisibilitySchema({ requireVisibility }) {
   return {
     type: 'object',
     properties: {
       ...mutationProperties(),
+      ...(requireVisibility ? { expected_revision: revisionField() } : {}),
       path: { type: 'string', description: 'Markdown page path such as people/alice or people/alice.md.' },
       visibility: { type: 'string', enum: ['internal', 'public'], description: 'internal is private to the brain; public exposes the page body and returns an absolute public_url plus public_url_path.' },
       public_raw_files: {
