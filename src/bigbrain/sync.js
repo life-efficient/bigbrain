@@ -125,12 +125,19 @@ async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, 
   const maxEmbeddingPagesPerSync = Number.isInteger(config.maxEmbeddingPagesPerSync) && config.maxEmbeddingPagesPerSync > 0
     ? config.maxEmbeddingPagesPerSync
     : Number.POSITIVE_INFINITY;
-  const embeddingBatchGuardTriggered = Boolean(apiKey && pagesNeedingEmbeddings.length > maxEmbeddingPagesPerSync);
+  const inputLimit = config.maxEmbeddingInputsPerSync ?? 4000;
+  const planSummary = { inputs: embeddingsNeeded, utf8_bytes: 0, by_kind: {} };
+  for (const { pending } of pagesNeedingEmbeddings) {
+    for (const { kind, text } of pending) {
+      planSummary.by_kind[kind] = (planSummary.by_kind[kind] ?? 0) + 1;
+      planSummary.utf8_bytes += Buffer.byteLength(text);
+    }
+  }
+  const exceedsLimit = pagesNeedingEmbeddings.length > maxEmbeddingPagesPerSync || embeddingsNeeded > inputLimit;
+  const embeddingBatchGuardTriggered = Boolean(apiKey && exceedsLimit);
   const warnings = [];
-  if (embeddingBatchGuardTriggered) {
-    warnings.push(
-      `Skipped embedding generation: ${pagesNeedingEmbeddings.length} page(s) need embeddings, above max_embedding_pages_per_sync=${maxEmbeddingPagesPerSync}. Raise the cap intentionally for a backfill.`,
-    );
+  if (exceedsLimit) {
+    warnings.push(`Skipped embedding generation: ${pagesNeedingEmbeddings.length} page(s) and ${embeddingsNeeded} input(s) planned. Limits are max_embedding_pages_per_sync=${maxEmbeddingPagesPerSync} and max_embedding_inputs_per_sync=${inputLimit}.`);
   }
   const pagesAttemptedForEmbedding = apiKey && !embeddingBatchGuardTriggered ? pagesNeedingEmbeddings : [];
 
@@ -172,7 +179,9 @@ async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, 
     warnings,
     used_embedding_model: apiKey ? config.openaiEmbeddingModel : null,
     embedding_selection: embeddingSelection,
+    embedding_plan: planSummary,
     embedding_guard: {
+      max_embedding_inputs_per_sync: inputLimit,
       max_embedding_pages_per_sync: Number.isFinite(maxEmbeddingPagesPerSync) ? maxEmbeddingPagesPerSync : null,
       triggered: embeddingBatchGuardTriggered,
       skipped_pages: embeddingBatchGuardTriggered ? pagesNeedingEmbeddings.length : 0,

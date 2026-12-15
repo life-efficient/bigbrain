@@ -260,6 +260,9 @@ export async function loadConfig(input = null) {
     includeGlobs: normalizeStringArray(raw.include_globs, derivedDefault.include_globs, 'include_globs'),
     excludeGlobs: normalizeStringArray(raw.exclude_globs, derivedDefault.exclude_globs, 'exclude_globs'),
     rawFileMaxBytes: normalizePositiveInteger(raw.raw_file_max_bytes ?? derivedDefault.raw_file_max_bytes, derivedDefault.raw_file_max_bytes, 'raw_file_max_bytes'),
+    maxEmbeddingInputsPerSync: normalizePositiveInteger(
+      raw.max_embedding_inputs_per_sync ?? Number(process.env.BIGBRAIN_MAX_EMBEDDING_INPUTS_PER_SYNC ?? 4000), 4000, 'max_embedding_inputs_per_sync',
+    ),
     maxEmbeddingPagesPerSync: normalizePositiveInteger(
       raw.max_embedding_pages_per_sync ?? derivedDefault.max_embedding_pages_per_sync,
       derivedDefault.max_embedding_pages_per_sync,

@@ -1145,3 +1145,23 @@ test('partial indexing resolves inbound links on create and delete and rejects o
   assert.equal(link(), 0);
   await assert.rejects(syncBrain({ ...options, changedPaths: ['../outside.md'] }), /Invalid changed/);
 });
+
+test('embedding input limit guards a single large page and the offline CLI reports the same plan', async t => {
+  const fixture = await createFixture('bigbrain-embedding-guard-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  await writeMarkdown(fixture.brainHome, 'people/alpha.md', '# Alpha\n## One\nFirst.\n## Two\nSecond.');
+  const config = await loadConfig({ configPath: fixture.configPath });
+  const report = await syncBrain({ config: { ...config, maxEmbeddingInputsPerSync: 2 }, apiKey: 'test',
+    embedder: () => assert.fail('guard must prevent any billing') });
+  assert.equal(report.embedding_guard.triggered, true);
+  assert.equal(report.embedding_guard.skipped_embeddings, 3);
+  assert.deepEqual(report.embedding_plan.by_kind, { full_document: 1, section: 2 });
+  const { execFileSync } = await import('node:child_process');
+  const output = execFileSync(process.execPath, ['bin/bigbrain.js', 'sync', '--no-ai', '--config', fixture.configPath, '--json'],
+    { encoding: 'utf8', env: { ...process.env, OPENAI_API_KEY: 'synthetic', BIGBRAIN_MAX_EMBEDDING_INPUTS_PER_SYNC: '5' } });
+  const offline = JSON.parse(output);
+  assert.deepEqual(offline.embedding_plan, report.embedding_plan);
+  assert.equal(offline.used_embedding_model, null);
+  assert.equal(offline.embedding_guard.max_embedding_inputs_per_sync, 5);
+  assert.equal(offline.embeddings_generated, 0);
+});
