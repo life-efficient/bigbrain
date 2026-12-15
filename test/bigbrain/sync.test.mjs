@@ -1375,3 +1375,15 @@ test('cached SQLite vectors track edits, deletes, same-input replacement and dat
     assert.equal(await first(a), undefined);
   } finally { writer.close(); }
 });
+
+test('SQLite plans each page by source ID even with the vector cache index', async t => {
+  const fixture = await createFixture('bigbrain-index-plan-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const db = await openDatabase(await loadConfig({ configPath: fixture.configPath }));
+  t.after(() => db.close());
+  const plan = db.raw.prepare(`EXPLAIN QUERY PLAN SELECT embedding_kind, embedding_key,
+    input_hash, payload_version, embedding_model, source_revision FROM embeddings
+    WHERE source_type='page' AND embedding_kind IN ('full_document','overview','page_summary','section','timeline_entry')
+    AND source_id=?`).all('people/alice');
+  assert.ok(plan.some(row => row.detail.includes('source_id=?')), JSON.stringify(plan));
+});

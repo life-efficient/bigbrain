@@ -268,9 +268,12 @@ export function initializeSqliteSchema(db) {
     BEGIN
       UPDATE embeddings SET vector_version = hex(randomblob(16)) WHERE id = NEW.id;
     END;
-    CREATE INDEX IF NOT EXISTS embeddings_search_idx ON embeddings
-      (source_type, payload_version, embedding_model, source_id, embedding_key, embedding_kind,
+    -- Keep the page key first. Planning one page must not scan the entire
+    -- model's vectors for every page during a full sync.
+    CREATE INDEX IF NOT EXISTS embeddings_page_search_idx ON embeddings
+      (source_type, source_id, embedding_key, payload_version, embedding_model, embedding_kind,
        source_revision, input_hash, vector_version);
+    DROP INDEX IF EXISTS embeddings_search_idx;
     CREATE INDEX IF NOT EXISTS pages_revision_idx ON pages (slug, content_hash);
   `);
   ensureSqlitePageIndexes(raw);
