@@ -6,6 +6,7 @@ import {
   getPagesBySlugs,
   lexicalSearch,
   iterateSqliteEmbeddings,
+  loadSqliteMatchText,
   listPageAliasRecords,
   semanticSearch,
 } from './db.js';
@@ -513,17 +514,18 @@ async function semanticSearchLists({ db, config, queries, limit, apiKey }) {
   for (const row of iterateSqliteEmbeddings(db, config.openaiEmbeddingModel)) {
     if (slug !== row.source_id) flush();
     slug = row.source_id;
-    const vector = JSON.parse(row.embedding_json);
+    const vector = row.vector;
     queryVectors.forEach((query, i) => {
       if (vector.length !== query.length) return;
       const score = cosineSimilarity(query, vector);
       if (!winners[i] || score > winners[i].semantic_score) {
         winners[i] = { slug, semantic_score: score, embedding_key: row.embedding_key,
-          embedding_kind: row.embedding_kind, embedding_text: row.input_text, snippet: row.input_text.slice(0, 240) };
+          embedding_kind: row.embedding_kind, source: row };
       }
     });
   }
   flush();
+  loadSqliteMatchText(db, lists.flat());
   const slugs = [...new Set(lists.flat().map(row => row.slug))];
   const metadata = new Map((await getPagesBySlugs(db, slugs)).map(row => [row.slug, row]));
   for (const row of lists.flat()) {

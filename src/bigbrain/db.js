@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { vectorReader } from './sqlite-vector-cache.js';
 import { withDatabaseTransaction } from './database-transaction.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -257,6 +258,21 @@ export function initializeSqliteSchema(db) {
   if (!raw.prepare('PRAGMA table_info(embeddings)').all().some(column => column.name === 'source_revision')) {
     raw.exec('ALTER TABLE embeddings ADD COLUMN source_revision TEXT');
   }
+  if (!raw.prepare('PRAGMA table_info(embeddings)').all().some(column => column.name === 'vector_version')) {
+    raw.exec('ALTER TABLE embeddings ADD COLUMN vector_version TEXT');
+  }
+  // Cover the scan without reading the large JSON payload on cache hits.
+  // In-place replacements must invalidate even if model and input are identical.
+  raw.exec(`
+    CREATE TRIGGER IF NOT EXISTS embeddings_vector_changed AFTER UPDATE OF embedding_json ON embeddings
+    BEGIN
+      UPDATE embeddings SET vector_version = hex(randomblob(16)) WHERE id = NEW.id;
+    END;
+    CREATE INDEX IF NOT EXISTS embeddings_search_idx ON embeddings
+      (source_type, payload_version, embedding_model, source_id, embedding_key, embedding_kind,
+       source_revision, input_hash, vector_version);
+    CREATE INDEX IF NOT EXISTS pages_revision_idx ON pages (slug, content_hash);
+  `);
   ensureSqlitePageIndexes(raw);
   ensureSqliteAuditColumns(raw);
   ensureDefaultRolesSync(raw);
@@ -1484,9 +1500,36 @@ export async function hasSearchablePageEmbeddings(db, model) {
     AND e.embedding_model = ? LIMIT 1`).get(model));
 }
 
-export function iterateSqliteEmbeddings(db, model) {
-  return unwrapSqlite(db).prepare(`SELECT e.source_id, e.embedding_key, e.embedding_kind, e.input_text, e.embedding_json
-    ${currentEmbeddings} AND e.embedding_model = ? ORDER BY e.source_id, e.embedding_key`).iterate(model);
+export function* iterateSqliteEmbeddings(db, model) {
+  const raw = unwrapSqlite(db);
+  // Read-only callers can still inspect a database before its next migration.
+  if (!raw.prepare('PRAGMA table_info(embeddings)').all().some(column => column.name === 'vector_version')) {
+    for (const row of raw.prepare(`SELECT e.source_id, e.embedding_key, e.embedding_kind, e.input_text, e.embedding_json
+      ${currentEmbeddings} AND e.embedding_model = ? ORDER BY e.source_id, e.embedding_key`).iterate(model)) {
+      yield { ...row, vector: JSON.parse(row.embedding_json) };
+    }
+    return;
+  }
+  const vector = vectorReader(raw, model);
+  const scan = raw.prepare(`SELECT e.id, e.source_id, e.embedding_key, e.embedding_kind,
+    e.source_revision, e.input_hash, e.vector_version
+    ${currentEmbeddings} AND e.embedding_model = ? ORDER BY e.source_id, e.embedding_key`);
+  for (const row of scan.iterate(model)) {
+    row.vector = vector(row);
+    yield row;
+  }
+}
+
+export function loadSqliteMatchText(db, matches) {
+  const read = unwrapSqlite(db).prepare(`SELECT e.input_text ${currentEmbeddings}
+    AND e.id = ? AND e.source_revision = ?`);
+  for (const match of matches) {
+    const { source } = match;
+    const text = source.input_text ?? read.get(source.id, source.source_revision)?.input_text ?? '';
+    delete match.source;
+    match.embedding_text = text;
+    match.snippet = text.slice(0, 240);
+  }
 }
 
 export async function allEmbeddings(db) {
