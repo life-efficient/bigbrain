@@ -485,9 +485,19 @@ export class EventRegistryStore {
     return this.value;
   }
 
-  async save(value, { audit = null } = {}) {
+  async save(value, options = {}) {
+    return this.update((current) => {
+      if ((value.revision ?? 0) !== current.revision) {
+        throw Object.assign(new Error('Event registry changed. Reload it and retry.'), { statusCode: 409 });
+      }
+      return value;
+    }, options);
+  }
+
+  async update(mutator, { audit = null } = {}) {
     return withFileLock(`${this.filePath}.lock`, async () => {
-      const current = await readJson(this.filePath, createEmptyEventRegistry({ runtimeId: this.runtimeId, runtimeKind: this.runtimeKind }));
+      const current = await this.load();
+      const value = await mutator(structuredClone(current));
       const next = normalizeEventRegistry({
         ...current,
         ...value,
@@ -500,11 +510,6 @@ export class EventRegistryStore {
       this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
       return next;
     });
-  }
-
-  async update(mutator, options = {}) {
-    const current = await this.get();
-    return this.save(await mutator(structuredClone(current)), options);
   }
 }
 
@@ -726,6 +731,40 @@ export class EventInboxStore {
 
   async quarantine(deliveryId, reason = 'quarantined') {
     return this.fail(deliveryId, reason, { quarantine: true });
+  }
+
+  async trace(deliveryId) {
+    const state = await this.get();
+    if (!Object.hasOwn(state.deliveries, deliveryId)) throw new Error(`Event delivery not found: ${deliveryId}`);
+    const event = state.deliveries[deliveryId];
+    const outcome = event.outcome;
+    // Return identifiers and evidence paths only, never source payloads, write
+    // arguments, model output or captured exceptions.
+    const destinations = new Map();
+    for (const destination of [...(outcome?.destinations || []), ...(outcome?.filing?.destinations || [])]) {
+      if (!destination?.brain_id) continue;
+      const entry = destinations.get(destination.brain_id) || {
+        brain_id: destination.brain_id, paths: [], duplicate: false, indexed: null, backed_up: null,
+      };
+      entry.paths = [...new Set([...entry.paths, ...(destination.paths || []),
+        ...(destination.provenance || []).map(row => row.page_slug),
+        ...(destination.writes || []).map(row => row?.path || row?.page_slug || row?.structuredContent?.path),
+      ].filter(value => typeof value === 'string' && value))];
+      if (outcome?.filing?.destinations?.includes(destination)) {
+        entry.duplicate ||= destination.duplicate === true;
+        if (destination.indexed === true) entry.indexed = true;
+      }
+      destinations.set(entry.brain_id, entry);
+    }
+    return {
+      delivery_id: deliveryId, origin_id: event.origin_id, event_id: event.event_id, listener_id: event.listener_id,
+      state: event.state, thread_status: event.thread_status, attempts: event.attempts,
+      received_at: event.received_at, started_at: event.started_at, finished_at: event.finished_at,
+      next_retry_at: event.next_retry_at, capture: event.ingestion_result?.capture || null,
+      source_outcome: outcome?.rss_outcome || null, destinations: [...destinations.values()],
+      needs_review: ['failed', 'quarantined'].includes(event.state) || outcome?.rss_outcome === 'needs_review'
+        || (event.state === 'filed' && (!destinations.size || event.ingestion_result?.capture === 'partial')),
+    };
   }
 
   async list({ state = null, states = null, threadStatus = null, listenerId = null, type = null, limit = 100, includeDeliveryOnly = true } = {}) {
@@ -1543,7 +1582,7 @@ export class ScopedFilingBroker {
       const brainResults = [];
       for (const write of writes) brainResults.push(await this.applyWrite(client, write, provenanceForEvent(event, { capturedAs: outcome.capture_mode || null }), event));
       if (this.sync) await this.sync(brain);
-      results.push({ brain_id: destination.brain_id, writes: brainResults });
+      results.push({ brain_id: destination.brain_id, writes: brainResults, ...(this.sync ? { indexed: true } : {}) });
     }
     return { status: 'filed', destinations: results };
   }
@@ -1606,24 +1645,27 @@ function assertRssWritePath(tool, args) {
   }
 }
 
-async function withFileLock(lockPath, action, { attempts = 80 } = {}) {
+// Keep a separate, content-free SQLite file for the OS-backed writer lock.
+// It survives restarts but its lock is automatically released on process death.
+// Never unlink the file. Existing contenders must share the same inode.
+async function withFileLock(lockPath, action, { attempts = 500 } = {}) {
   await fs.mkdir(path.dirname(lockPath), { recursive: true });
-  let handle = null;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    try {
-      handle = await fs.open(lockPath, 'wx');
-      break;
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-  if (!handle) throw new Error(`Could not acquire event store lock: ${lockPath}`);
+  const lock = new DatabaseSync(`${lockPath}.sqlite`, { timeout: 0 });
   try {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        lock.exec('BEGIN IMMEDIATE');
+        break;
+      } catch (error) {
+        if (error.errcode !== 5) throw error; // SQLITE_BUSY
+        if (attempt + 1 === attempts) throw new Error(`Could not acquire event store lock: ${lockPath}`, { cause: error });
+        // Keep the event loop free so another writer here can finish its I/O.
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
     return await action();
   } finally {
-    await handle.close().catch(() => {});
-    await fs.rm(lockPath, { force: true }).catch(() => {});
+    lock.close();
   }
 }
 

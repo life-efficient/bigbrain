@@ -477,6 +477,15 @@ async function handleEvents(args, global) {
     output(global, { revision: value.revision, listeners: value.listeners.map(({ credential_ref, ...listener }) => ({ ...listener, credential_configured: Boolean(credential_ref) })) }, value.listeners.map((listener) => `${listener.status.padEnd(8)} ${listener.id}  ${listener.type}  ${listener.display_name}`).join('\n') || 'No inbound listeners configured.');
     return;
   }
+  if (action === 'trace') {
+    const trace = await inbox.trace(requireFirstArg(args.slice(1), 'events trace requires <delivery-id>.'));
+    const lines = [`${trace.delivery_id}  ${trace.state}  ${trace.attempts} attempt(s)${trace.needs_review ? '  Review needed' : ''}`];
+    for (const item of trace.destinations) {
+      lines.push(`${item.brain_id}  ${item.paths.join(', ') || 'No recorded paths'}  Index: ${item.indexed ? 'synced' : 'unknown'}  Backup: unknown`);
+    }
+    output(global, trace, lines.join('\n'));
+    return;
+  }
   if (action === 'inbox') {
     const events = await inbox.list({ state: argValue(args, '--state'), threadStatus: argValue(args, '--thread-status'), listenerId: argValue(args, '--listener'), limit: argValue(args, '--limit') });
     output(global, { events }, events.map((event) => `${(event.thread_status || legacyThreadStatus(event.state)).padEnd(9)} ${formatIngestionResult(event).padEnd(16)} ${event.delivery_id}  ${event.listener_id}  ${event.event_id}`).join('\n') || 'Inbox is empty.');
@@ -584,6 +593,7 @@ async function handleEvents(args, global) {
 
 async function handleMigrate(args, global) {
   if (args[0] === 'timeline' || args[0] === 'timelines') {
+    if (args.includes('--dry-run') && args.includes('--apply')) throw new Error('Choose either --dry-run or --apply.');
     const config = await loadRuntimeConfig(global);
     const report = await migrateTimelinePages({
       config,
@@ -1065,6 +1075,7 @@ Commands:
   events rss-status [--listener ID] [--limit N]
   events rss-backfill <listener-id> --item-id STABLE_ID [--item-id STABLE_ID ...] [--dry-run|--apply] [--max-items N]
   events listeners
+  events trace <delivery-id>
   events inbox [--state STATE] [--thread-status STATUS] [--listener ID] [--limit N]
   events drain [--limit N] [--type TYPE]
   events configure <listener-id> [--event-type-path PATH] [--event-type TYPE ...] [--prompt-field FIELD ...] [--prompt-omit-field FIELD ...] [--model MODEL] [--reasoning-effort EFFORT] [--chat-title TITLE]
