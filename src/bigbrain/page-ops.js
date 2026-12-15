@@ -424,7 +424,8 @@ async function updateBrainPageLocked({ config, expectedRevision, pagePath, compi
   const existing = await readBrainPage({ config, pagePath: relative });
   assertRevision(expectedRevision, existing.revision);
   if (validateExisting) await validateExisting(existing);
-  const currentBody = compiledTruth ?? body ?? existing.body;
+  const replacement = compiledTruth ?? body;
+  const currentBody = replacement == null ? existing.body : requireNonEmpty(replacement, 'body');
   assertWritablePageBody(currentBody);
   const now = new Date().toISOString();
   const timelineInput = withTimelineProvenance(timelineEntries ?? timelineEntry, timelineProvenance);

@@ -63,15 +63,20 @@ export async function runRecordedWrite({ config, db, actor, name, args, apply, r
       if (revision === state.after) state.status = 'saved';
       else if (revision !== state.before) throw conflict('Page changed after an interrupted write. Review its history before retrying.');
     }
-    // A repeated legacy request after another change is ambiguous. Never
-    // silently pretend an earlier page state has just been applied.
-    if (state?.status === 'saved' && !requested && !args.expected_revision
-      && await currentRevision(config, state.path) !== state.after) {
-      throw conflict('This change was already saved and the page has since changed. Read the page and use a new operation_id for a new edit.');
-    }
     const replayed = state?.status === 'saved';
     let saved;
-    if (!replayed) {
+    if (replayed) {
+      // A path may have been edited, renamed or reused. Verify the saved
+      // revision before retrying maintenance or returning any page content.
+      try {
+        saved = await read(state.path);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      if (saved?.revision !== state.after) {
+        throw conflict('This change was already saved and the page has since changed or moved. Read the latest page and use a new operation_id for a new edit.');
+      }
+    } else {
       const prepare = async ({ path, before, after }) => {
         if (state && (state.before !== before || state.path !== path)) throw conflict('The page changed before retry. Read the page again.');
         state = {
