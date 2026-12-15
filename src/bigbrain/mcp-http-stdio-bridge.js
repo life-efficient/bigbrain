@@ -43,11 +43,19 @@ export class StdioHttpMcpBridge {
     this.getTask = null;
     this.closed = false;
     this.writeChain = Promise.resolve();
+    this.pending = new Map();
+    this.controllers = new Set();
+    this.queue = [];
+    this.running = new Set();
+    this.active = 0;
+    this.controls = 0;
   }
 
   async run() {
     const lines = readline.createInterface({ input: this.input, crlfDelay: Infinity, terminal: false });
+    this.lines = lines;
     for await (const line of lines) {
+      if (this.closed) break;
       if (!line.trim()) continue;
       let message;
       try {
@@ -56,18 +64,77 @@ export class StdioHttpMcpBridge {
         await this.write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
         continue;
       }
-      if (message?.method === 'initialize') this.protocolVersion = message.params?.protocolVersion || null;
-      await this.forward(message).catch(async (error) => {
-        if (Object.hasOwn(message || {}, 'id')) {
-          await this.write({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: safeErrorMessage(error) } });
-        }
-      });
+      if (message?.method === 'initialize' || message?.method === 'notifications/initialized') {
+        if (message.method === 'initialize') this.protocolVersion = message.params?.protocolVersion || null;
+        const controller = new AbortController();
+        this.controllers.add(controller);
+        try { await this.dispatch(message, controller.signal); }
+        finally { this.controllers.delete(controller); }
+        continue;
+      }
+      if (message?.method === 'notifications/cancelled') {
+        this.pending.get(message.params?.requestId)?.abort();
+      }
+      const control = message?.method === 'ping' || message?.method === 'notifications/cancelled';
+      const hasId = Object.hasOwn(message || {}, 'id');
+      if ((hasId && this.pending.has(message.id)) || (control ? this.controls >= 4 : this.queue.length >= 128)) {
+        if (hasId) await this.write({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: 'Bridge is busy or request ID is in use.' } });
+        continue;
+      }
+      const controller = new AbortController();
+      if (hasId) this.pending.set(message.id, controller);
+      const request = { message, controller, control };
+      if (!control && this.active >= 8) this.queue.push(request);
+      else this.start(request);
     }
-    await this.close();
+    // Let pipes drain ordinary responses on EOF, but bound shutdown when a
+    // remote call never resolves. Explicit close immediately aborts in-flight work.
+    const timer = setTimeout(() => this.cancelAll(), 5000);
+    try {
+      while (this.running.size) await Promise.race(this.running);
+    } finally {
+      clearTimeout(timer);
+      await this.close();
+    }
   }
 
-  async forward(message) {
-    const response = await this.request('POST', JSON.stringify(message));
+  start({ message, controller, control }) {
+    this.controllers.add(controller);
+    if (control) this.controls++;
+    else this.active++;
+    const running = this.dispatch(message, controller.signal).finally(() => {
+      this.controllers.delete(controller);
+      this.running.delete(running);
+      if (Object.hasOwn(message || {}, 'id')) this.pending.delete(message.id);
+      if (control) this.controls--;
+      else {
+        this.active--;
+        if (this.queue.length) this.start(this.queue.shift());
+      }
+    });
+    this.running.add(running);
+  }
+
+  cancelAll() {
+    this.queue.length = 0;
+    for (const controller of this.controllers) controller.abort();
+    this.pending.clear();
+  }
+
+  async dispatch(message, signal) {
+    if (signal?.aborted) return;
+    try {
+      await this.forward(message, signal);
+    } catch (error) {
+      if (!signal?.aborted && Object.hasOwn(message || {}, 'id')) {
+        await this.write({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: safeErrorMessage(error) } });
+      }
+    }
+  }
+
+  async forward(message, signal) {
+    const response = await this.request('POST', JSON.stringify(message), signal);
+    if (signal?.aborted || this.closed) return;
     this.captureSession(response);
     if (!response.ok) throw new Error(`Remote MCP request failed with HTTP ${response.status}.`);
     if (response.status === 202 || response.status === 204) return;
@@ -78,6 +145,7 @@ export class StdioHttpMcpBridge {
     // Read for every request so rotating the protected file takes effect without
     // restarting Codex or this bridge process.
     const token = await this.tokenReader(this.tokenPath);
+    signal?.throwIfAborted();
     const headers = {
       accept: `${JSON_CONTENT_TYPE}, ${SSE_CONTENT_TYPE}`,
       authorization: `Bearer ${token}`,
@@ -136,10 +204,12 @@ export class StdioHttpMcpBridge {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    this.lines?.close();
+    this.cancelAll();
     this.getController?.abort();
     await this.getTask?.catch(() => null);
     if (this.sessionId) {
-      await this.request('DELETE').catch(() => null);
+      await this.request('DELETE', undefined, AbortSignal.timeout(5000)).catch(() => null);
     }
     await this.writeChain;
   }

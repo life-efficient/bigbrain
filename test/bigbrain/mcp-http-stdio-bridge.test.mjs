@@ -89,3 +89,56 @@ function readAll(stream) {
   while ((chunk = stream.read()) !== null) chunks.push(chunk);
   return Buffer.concat(chunks).toString();
 }
+
+test('pending tool calls do not block ping or local cancellation', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const calls = [];
+  let cancelled = false;
+  const bridge = new StdioHttpMcpBridge({
+    endpoint: 'https://brain.example/mcp', input, output, tokenPath: '/protected/token',
+    tokenReader: async () => 'token',
+    fetchImpl: async (_url, { body, signal }) => {
+      const request = JSON.parse(body);
+      calls.push(request.method);
+      if (request.method === 'tools/call') return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          cancelled = true;
+          reject(signal.reason);
+        });
+      });
+      if (request.method === 'notifications/cancelled') return response('', { status: 202 });
+      return response(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {} }));
+    },
+  });
+  const run = bridge.run();
+  input.write('{"jsonrpc":"2.0","id":1,"method":"tools/call"}\n');
+  await new Promise(resolve => setImmediate(resolve));
+  input.write('{"jsonrpc":"2.0","id":2,"method":"ping"}\n');
+  input.end('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}\n');
+  await run;
+  assert.equal(cancelled, true);
+  assert.deepEqual(calls, ['tools/call', 'ping', 'notifications/cancelled']);
+  assert.equal(JSON.parse(readAll(output)).id, 2);
+});
+
+test('explicit close cancels active requests and drops queued work', async () => {
+  const input = new PassThrough();
+  let count = 0;
+  const bridge = new StdioHttpMcpBridge({
+    endpoint: 'https://brain.example/mcp', input, output: new PassThrough(), tokenPath: '/protected/token',
+    tokenReader: async () => 'token',
+    fetchImpl: async (_url, { signal }) => new Promise((resolve, reject) => {
+      count++;
+      signal.addEventListener('abort', () => reject(signal.reason));
+    }),
+  });
+  const run = bridge.run();
+  for (let id = 1; id <= 20; id++) input.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call' }) + '\n');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(count, 8);
+  await bridge.close();
+  await run;
+  assert.equal(bridge.running.size, 0);
+  assert.equal(count, 8);
+});
