@@ -71,7 +71,7 @@ import { OverlaysController } from './overlays/shell.jsx';
 import {
   buildDemoExplorer,
   buildDemoExplorerFile,
-  buildDemoGraph,
+  buildDemoDashboard,
   buildDemoGraphFlowInputs,
   buildDemoPagePreview,
   buildDemoTaskSections,
@@ -203,8 +203,22 @@ function loadGraphPreferences() {
 }
 
 function DashboardApp() {
+  const [demoMode, setDemoMode] = useState(() => Boolean(loadGraphPreferences().demoMode));
+  // Never reuse live search, editor, menu or preview state in a demo session.
+  return <DashboardSession key={demoMode ? 'demo' : 'live'} demoMode={demoMode} setDemoMode={setDemoMode} />;
+}
+
+function DemoShell({ children }) {
+  return children({ menu: null, content: null, menuOpen: false });
+}
+
+function DashboardSession({ demoMode, setDemoMode }) {
+  const [demoSeed] = useState(() => createDemoSeed());
+  const Shell = demoMode ? DemoShell : OverlaysController;
   const dashboardBasePath = document.body?.dataset?.dashboardBasePath || '';
-  const [navigation, setNavigation] = useState(() => dashboardNavigationFromUrl(window.location.href, dashboardBasePath));
+  const [navigation, setNavigation] = useState(() => demoMode
+    ? dashboardNavigationFromUrl('/graph')
+    : dashboardNavigationFromUrl(window.location.href, dashboardBasePath));
   const navigationRef = useRef(navigation);
   navigationRef.current = navigation;
   const historyEndRef = useRef(0);
@@ -213,6 +227,11 @@ function DashboardApp() {
   const loadedNavigationRef = useRef(null);
   function navigate(patch) {
     const next = updateDashboardNavigation(navigationRef.current, patch);
+    if (demoMode) {
+      navigationRef.current = next;
+      setNavigation(next);
+      return;
+    }
     const href = dashboardNavigationHref(next, dashboardBasePath);
     const currentHref = `${window.location.pathname}${window.location.search}`;
     if (href === currentHref) return;
@@ -226,6 +245,12 @@ function DashboardApp() {
   }
   useEffect(() => {
     const initial = dashboardNavigationHref(navigationRef.current, dashboardBasePath);
+    if (demoMode) {
+      const resetUrl = () => window.history.replaceState(null, '', initial);
+      resetUrl();
+      window.addEventListener('popstate', resetUrl);
+      return () => window.removeEventListener('popstate', resetUrl);
+    }
     const index = Number.isInteger(window.history.state?.bigbrainNavigationIndex) ? window.history.state.bigbrainNavigationIndex : 0;
     let savedEnd = index;
     try { savedEnd = Number(window.sessionStorage.getItem(historyEndKey)) || index; } catch { /* Browser storage may be unavailable. */ }
@@ -242,12 +267,13 @@ function DashboardApp() {
     }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [dashboardBasePath, historyEndKey]);
+  }, [dashboardBasePath, historyEndKey, demoMode]);
   useEffect(() => {
     function handleHistoryShortcut(event) {
       if (event.defaultPrevented || event.repeat || event.isComposing || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isTypingTarget(event.target)) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
+      if (demoMode) return;
       if (event.key === 'ArrowLeft') window.history.back();
       else window.history.forward();
     }
@@ -255,7 +281,9 @@ function DashboardApp() {
     return () => window.removeEventListener('keydown', handleHistoryShortcut);
   }, []);
   const savedGraphPreferences = useMemo(() => loadGraphPreferences(), []);
-  const [state, setState] = useState({ status: 'loading', error: null, data: null });
+  const [state, setState] = useState(() => demoMode
+    ? { status: 'ready', data: buildDemoDashboard(demoSeed), error: null }
+    : { status: 'loading', data: null, error: null });
   const [splashDismissed, setSplashDismissed] = useState(false);
   useEffect(() => {
     if (state.status !== 'ready') return undefined;
@@ -279,8 +307,6 @@ function DashboardApp() {
   const [typeColors, setTypeColors] = useState(savedGraphPreferences.typeColors);
   const [flowVisible, setFlowVisible] = useState(savedGraphPreferences.flowVisible);
   const [autoRotate, setAutoRotate] = useState(savedGraphPreferences.autoRotate);
-  const [demoMode, setDemoMode] = useState(savedGraphPreferences.demoMode);
-  const [demoSeed, setDemoSeed] = useState(() => createDemoSeed());
   const [themeMode, setThemeMode] = useState('auto');
   const [prefersDark, setPrefersDark] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -391,6 +417,7 @@ function DashboardApp() {
   }, [state.status]);
 
   useEffect(() => {
+    if (demoMode) return undefined;
     let cancelled = false;
 
     async function load() {
@@ -447,7 +474,7 @@ function DashboardApp() {
   }, [assigneeFilter]);
 
   useEffect(() => {
-    if (state.status !== 'ready' || typeof EventSource === 'undefined') return undefined;
+    if (demoMode || state.status !== 'ready' || typeof EventSource === 'undefined') return undefined;
     let cancelled = false;
     let refreshTimer = 0;
     let refreshInFlight = false;
@@ -651,9 +678,7 @@ function DashboardApp() {
   const graphFlowTasks = useMemo(() => (
     demoMode ? buildDemoTasks(rawGraphFlowTasks, demoSeed) : rawGraphFlowTasks
   ), [demoMode, demoSeed, rawGraphFlowTasks]);
-  const displayGraph = useMemo(() => (
-    demoMode ? buildDemoGraph(state.data?.graph, demoSeed) : state.data?.graph
-  ), [demoMode, demoSeed, state.data?.graph]);
+  const displayGraph = state.data?.graph;
   const displayExplorer = useMemo(() => (
     demoMode ? buildDemoExplorer(state.data?.explorer, demoSeed) : state.data?.explorer
   ), [demoMode, demoSeed, state.data?.explorer]);
@@ -770,24 +795,14 @@ function DashboardApp() {
 
   function handleDemoModeChange(nextDemoMode) {
     demoModeRef.current = nextDemoMode;
-    const nextNavigation = updateDashboardNavigation(navigationRef.current, { slug: null, focus: false, image: null });
-    window.history.replaceState(window.history.state, '', dashboardNavigationHref(nextNavigation, dashboardBasePath));
-    navigationRef.current = nextNavigation;
-    setNavigation(nextNavigation);
     previewRequestRef.current += 1;
     lineageRequestRef.current += 1;
-    setPreview(null);
-    setActiveGraphSlug(null);
-    setLineage(null);
-    if (nextDemoMode) {
-      const nextSeed = createDemoSeed();
-      demoSeedRef.current = nextSeed;
-      setDemoSeed(nextSeed);
-    }
+    window.history.replaceState(null, '', dashboardNavigationHref({ view: 'graph' }, dashboardBasePath));
     setDemoMode(nextDemoMode);
   }
 
   const openAnalytics = useEffectEvent(async () => {
+    if (demoModeRef.current) return;
     setSettingsOpen(false);
     setView('analytics');
     if (analytics.status === 'ready' || analytics.status === 'loading') return;
@@ -804,7 +819,8 @@ function DashboardApp() {
   }, [view, analytics.status]);
 
   const changePageVisibility = useEffectEvent(async (slug, visibility) => {
-    if (!slug || demoModeRef.current) return;
+    if (!slug || demoModeRef.current || preview?.slug !== slug) return;
+    const requestId = ++previewRequestRef.current;
     setPreview((current) => current?.slug === slug ? { ...current, visibility_status: 'saving' } : current);
     try {
       const data = await fetchJson('/api/page/visibility', {
@@ -812,8 +828,10 @@ function DashboardApp() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ slug, visibility }),
       });
-      setPreview({ status: 'ready', ...data });
+      if (demoModeRef.current || requestId !== previewRequestRef.current) return;
+      setPreview((current) => current?.slug === slug ? { status: 'ready', ...data } : current);
     } catch (error) {
+      if (demoModeRef.current || requestId !== previewRequestRef.current) return;
       setPreview((current) => current?.slug === slug
         ? { ...current, visibility_status: 'error', visibility_error: error instanceof Error ? error.message : String(error) }
         : current);
@@ -902,7 +920,7 @@ function DashboardApp() {
   return (
     <>
       {splashDismissed ? null : <LoadingSplash key="splash" leaving />}
-      <OverlaysController
+      <Shell
         brainId={about?.brain_id || 'current'}
         brainName={about?.brain_name}
         basePath={dashboardBasePath}
@@ -984,10 +1002,10 @@ function DashboardApp() {
                           <strong>{demoMode ? 'On' : 'Off'}</strong>
                         </button>
                       </div>
-                      <button type="button" className="settings-link" role="menuitem" onClick={openAnalytics}>
+                      {!demoMode ? <button type="button" className="settings-link" role="menuitem" onClick={openAnalytics}>
                         <span>Analytics</span>
                         <span className="meta">MCP activity →</span>
-                      </button>
+                      </button> : null}
                     </div>
                   ) : null}
                 </div>
@@ -1143,7 +1161,7 @@ function DashboardApp() {
         </div>
           </GraphThemeProvider>
         )}
-      </OverlaysController>
+      </Shell>
     </>
   );
 }
@@ -2210,9 +2228,10 @@ function SharedGroupApp() {
 }
 
 function RootApp() {
-  if (window.location.pathname === '/graph-lab') return <GraphDesignLabApp />;
   if (isSharedGroupLocation(window.location.pathname)) return <SharedGroupApp />;
   if (isPublicPageLocation(window.location.pathname)) return <PublicPageApp />;
+  if (loadGraphPreferences().demoMode) return <DashboardApp />;
+  if (window.location.pathname === '/graph-lab') return <GraphDesignLabApp />;
   const privatePageRoute = privatePageRouteFromPath(window.location.pathname);
   return privatePageRoute ? <PrivatePageApp route={privatePageRoute} /> : <DashboardApp />;
 }

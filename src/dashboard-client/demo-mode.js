@@ -148,13 +148,41 @@ export function createDemoSeed() {
   return `demo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function buildDemoGraph(graph, seed = 'demo') {
-  if (!graph || typeof graph !== 'object') return graph;
+// Construct the entire session independently of the connected Brain, including
+// topology, path names, counts and timestamps.
+export function buildDemoGraph(seed = 'demo') {
+  const nodes = [];
+  const edges = [];
+  const types = ['people', 'projects', 'meetings', 'organizations', 'tasks', 'concepts'];
+  for (let group = 0; group < 5; group += 1) {
+    const hub = `projects/sample-${group + 1}`;
+    for (const type of types) {
+      const slug = `${type}/sample-${group + 1}`;
+      const title = demoTitleForNode({ type, slug }, seed);
+      const updated_at = new Date(Date.UTC(2026, 0, 30 - nodes.length)).toISOString();
+      nodes.push({ slug, title, type, updated_at, created_at: updated_at, degree: slug === hub ? 6 : 1 });
+      if (slug !== hub) edges.push({ source: slug, target: hub });
+    }
+    if (group) edges.push({ source: hub, target: `projects/sample-${group}` });
+  }
+  return { nodes, edges, inputs: [], activity: [], meta: { node_count: nodes.length, edge_count: edges.length } };
+}
+
+export function buildDemoDashboard(seed) {
+  const graph = buildDemoGraph(seed);
+  const files = graph.nodes.map(({ slug, title }) => ({
+    type: 'file', path: `${slug}.md`, name: `${title}.md`, kind: 'markdown',
+  }));
+  const children = Array.from(new Set(graph.nodes.map(node => node.type)), type => ({
+    type: 'directory', path: type, name: type, children: files.filter(file => file.path.startsWith(`${type}/`)),
+  }));
   return {
-    ...graph,
-    nodes: Array.isArray(graph.nodes)
-      ? graph.nodes.map((node) => ({ ...node, title: demoTitleForNode(node, seed) }))
-      : [],
+    about: { brain_id: 'demo', brain_name: 'Demo', capabilities: { filesystem_explorer: true } },
+    graph,
+    tasks: { sections: [{ heading: 'Open', items: graph.nodes.filter(node => node.type === 'tasks') }] },
+    health: { finding_count: 0, findings: [] },
+    recent: { items: graph.nodes.slice(0, 5) },
+    explorer: { root: { type: 'directory', path: '', name: 'Demo', children }, recent: { files: files.slice(0, 5) } },
   };
 }
 
@@ -269,7 +297,9 @@ export function demoTitleForNode(node, seed = 'demo') {
   const type = normalizeDemoType(displayTypeForNode(node));
   const pool = DEMO_TITLE_POOLS[type] || DEMO_TITLE_POOLS.page;
   const key = String(node?.slug || node?.id || 'page');
-  return pool[stableHash(`${seed}:${type}:${key}`) % pool.length];
+  const sample = key.match(/^[a-z]+\/sample-(\d+)$/);
+  const position = sample ? stableHash(`${seed}:${type}`) + Number(sample[1]) : stableHash(`${seed}:${type}:${key}`);
+  return pool[position % pool.length];
 }
 
 function buildDemoTask(task, seed, index) {

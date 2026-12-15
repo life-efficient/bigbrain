@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import {
   buildDemoExplorer,
   buildDemoExplorerFile,
+  buildDemoDashboard,
   buildDemoGraph,
   buildDemoGraphFlowInputs,
   buildDemoPagePreview,
@@ -13,23 +14,18 @@ import {
   demoTitleForNode,
 } from '../../src/dashboard-client/demo-mode.js';
 
-test('demo graph replaces page titles with stable, type-aware names', () => {
-  const graph = {
-    nodes: [
-      { slug: 'people/real-person', title: 'Real Person', type: 'people' },
-      { slug: 'projects/real-project', title: 'Real Project', type: 'projects' },
-    ],
-    edges: [{ source: 'people/real-person', target: 'projects/real-project' }],
-  };
-
-  const demo = buildDemoGraph(graph, 'seed-a');
-  assert.notEqual(demo.nodes[0].title, graph.nodes[0].title);
-  assert.notEqual(demo.nodes[1].title, graph.nodes[1].title);
-  assert.match(demo.nodes[0].title, /^[A-Z][a-z]+ [A-Z][a-z]+$/);
-  assert.match(demo.nodes[1].title, /^[A-Z][a-z]+(?: [A-Z][a-z]+)+$/);
-  assert.deepEqual(demo.edges, graph.edges);
-  assert.equal(buildDemoGraph(graph, 'seed-a').nodes[0].title, demo.nodes[0].title);
-  assert.notEqual(buildDemoGraph(graph, 'seed-b').nodes[0].title, demo.nodes[0].title);
+test('demo sessions use a self-contained synthetic graph, tasks and file tree', () => {
+  const demo = buildDemoDashboard('seed-a');
+  const { nodes, edges } = demo.graph;
+  const slugs = new Set(nodes.map(node => node.slug));
+  assert.equal(slugs.size, nodes.length);
+  assert.ok(edges.length > 0);
+  assert.ok(edges.every(({ source, target }) => slugs.has(source) && slugs.has(target)));
+  assert.ok(nodes.every(node => new RegExp(`^${node.type}/sample-[1-5]$`).test(node.slug)));
+  assert.ok(demo.tasks.sections[0].items.every(task => slugs.has(task.slug)));
+  assert.deepEqual(new Set(demo.explorer.root.children.flatMap(group => group.children.map(file => file.path))), new Set(nodes.map(node => node.slug + '.md')));
+  assert.deepEqual(buildDemoGraph('seed-a'), demo.graph);
+  assert.notDeepEqual(buildDemoGraph('seed-b').nodes, demo.graph.nodes);
 });
 
 test('demo flow inputs provide safe source channels and sender avatars', () => {
