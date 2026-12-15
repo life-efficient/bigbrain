@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { newPageId, pageIdentity } from './page-identity.js';
 import path from 'node:path';
 import { assertRevision, atomicWrite, contentRevision, serializedWrite } from './content-writer.js';
 
@@ -112,6 +113,7 @@ export async function readBrainPage({ config, pagePath }) {
   return {
     path: relative,
     revision: contentRevision(markdown),
+    page_id: pageIdentity(config.brainId, parsed.slug, parsed.frontmatter),
     slug: relative.replace(/\.md$/i, ''),
     title: parsed.title,
     type: parsed.type,
@@ -198,6 +200,7 @@ async function createBrainPageLocked({
     title: requireNonEmpty(title, 'title'),
     created: now.slice(0, 10),
     ...omitReservedFrontmatter(suppliedFrontmatter),
+    page_id: newPageId(),
   };
   const suppliedSummary = summary !== undefined ? summary : suppliedFrontmatter.summary;
   if (suppliedSummary !== undefined) metadata.summary = normalizePageSummary(suppliedSummary);
@@ -458,6 +461,7 @@ async function updateBrainPageLocked({ config, expectedRevision, pagePath, compi
   let frontmatterRaw = existing.frontmatter_raw;
   for (const key of obsoleteDealFields) frontmatterRaw = removeFrontmatterValue(frontmatterRaw, key);
   for (const [key, value] of Object.entries(nextFrontmatterValues)) {
+    if (key === 'page_id' && value !== existing.page_id) throw new Error('page_id is immutable.');
     if (!PROVENANCE_FRONTMATTER_KEYS.has(key)) frontmatterRaw = setFrontmatterValue(frontmatterRaw, key, value);
   }
   const markdown = renderPageMarkdown({
@@ -594,12 +598,14 @@ async function renameBrainPageLocked({
   let frontmatterRaw = title
     ? setFrontmatterValue(existing.frontmatter_raw, 'title', nextTitle)
     : existing.frontmatter_raw;
+  frontmatterRaw = setFrontmatterValue(frontmatterRaw, 'page_id', existing.page_id);
   frontmatterRaw = setFrontmatterValue(
     frontmatterRaw,
     'redirect_from',
     appendUniqueFrontmatterList(existing.frontmatter.redirect_from, fromRelative.replace(/\.md$/i, '')),
   );
   for (const [key, value] of Object.entries(frontmatterValues || {})) {
+    if (key === 'page_id' && value !== existing.page_id) throw new Error('page_id is immutable.');
     if (!PROVENANCE_FRONTMATTER_KEYS.has(key)) frontmatterRaw = setFrontmatterValue(frontmatterRaw, key, value);
   }
   const markdown = renderPageMarkdown({
@@ -661,6 +667,7 @@ async function updatePageVisibilityLocked({ config, expectedRevision, pagePath, 
     );
   }
   for (const [key, value] of Object.entries(frontmatterValues || {})) {
+    if (key === 'page_id' && value !== existing.page_id) throw new Error('page_id is immutable.');
     if (!PROVENANCE_FRONTMATTER_KEYS.has(key)) frontmatterRaw = setFrontmatterValue(frontmatterRaw, key, value);
   }
   const markdown = renderPageMarkdown({

@@ -94,7 +94,7 @@ test('page ops create and update brain pages with frontmatter, body, and timelin
     assert.equal('public' in created.frontmatter, false);
     assert.equal('type' in created.frontmatter, false);
     assert.equal(created.type, 'people');
-    assert.match(created.markdown, /^---\ntitle: Jordan Lee\ncreated: \d{4}-\d{2}-\d{2}\ntags: \[example-brain, person\]\n---/);
+    assert.match(created.markdown, /^---\ntitle: Jordan Lee\ncreated: \d{4}-\d{2}-\d{2}\ntags: \[example-brain, person\]\npage_id: page_[a-f0-9-]+\n---/);
     assert.doesNotMatch(created.markdown, /^type:/m);
     assert.doesNotMatch(created.markdown, /^source_type:/m);
     assert.doesNotMatch(created.markdown, /^source_label:/m);
@@ -111,6 +111,11 @@ test('page ops create and update brain pages with frontmatter, body, and timelin
       timelineProvenance: TEST_TIMELINE_PROVENANCE,
     });
 
+    assert.equal(updated.page_id, created.page_id);
+    await assert.rejects(updateBrainPage({
+      config, pagePath: created.path, frontmatterValues: { page_id: 'another' },
+      timelineEntry: 'Attempt to change identity.', timelineProvenance: TEST_TIMELINE_PROVENANCE,
+    }), /immutable/);
     assert.match(updated.body, /current Example Brain example contact/);
     assert.match(updated.timeline, /Created from MCP contribution/);
     assert.match(updated.timeline, /Updated current role from team contribution/);
@@ -547,6 +552,7 @@ test('page ops rename pages and rewrite relative markdown links', async () => {
       timelineProvenance: TEST_TIMELINE_PROVENANCE,
     });
 
+    const before = await readBrainPage({ config, pagePath: 'deals/company-name-blind-teaser' });
     const renamed = await renameBrainPage({
       config,
       fromPagePath: 'deals/company-name-blind-teaser',
@@ -556,6 +562,9 @@ test('page ops rename pages and rewrite relative markdown links', async () => {
       timelineProvenance: TEST_TIMELINE_PROVENANCE,
     });
 
+    assert.match(before.page_id, /^page_/);
+    assert.equal(renamed.page_id, before.page_id);
+    assert.equal(renamed.frontmatter.page_id, before.page_id);
     assert.equal(renamed.path, 'deals/regional-platform-blind-teaser.md');
     assert.equal(renamed.previous_path, 'deals/company-name-blind-teaser.md');
     assert.equal(renamed.title, 'Regional Platform Blind Teaser');

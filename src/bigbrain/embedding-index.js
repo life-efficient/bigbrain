@@ -1,9 +1,28 @@
 import { createHash } from 'node:crypto';
 import { withDatabaseTransaction } from './database-transaction.js';
+import { parseMarkdownPage } from './markdown.js';
 import { buildEmbeddingTree } from './embedding-payload.js';
 
 const managedKinds = "('full_document','overview','page_summary','section','timeline_entry')";
 const hash = text => createHash('sha256').update(text).digest('hex');
+
+function embeddingRows(page) {
+  const desired = new Map();
+  for (const row of buildEmbeddingTree(page)) {
+    const digest = hash(row.text);
+    const key = row.key || row.kind + ':' + digest;
+    desired.set(key, { ...row, key, digest });
+  }
+  return desired;
+}
+
+export function readPassage(page, key, expectedRevision) {
+  const { slug, path, page_id, title, revision } = page;
+  if (expectedRevision !== undefined && revision !== expectedRevision) throw new Error('Page changed. Search again.');
+  const row = embeddingRows(parseMarkdownPage(page.markdown, slug)).get(key);
+  if (!row) throw new Error('No matching passage in the current page. Search again.');
+  return { slug, path, page_id, title, revision, passage_key: key, kind: row.kind, text: row.text };
+}
 
 export async function planEmbeddings(db, page, model) {
   const select = `SELECT embedding_kind, embedding_key, input_hash, payload_version, embedding_model, source_revision
@@ -12,12 +31,7 @@ export async function planEmbeddings(db, page, model) {
     ? (await db.query(select + '$1', [page.slug])).rows
     : db.raw.prepare(select + '?').all(page.slug);
   const previous = new Map(stored.map(row => [row.embedding_key, row]));
-  const desired = new Map();
-  for (const row of buildEmbeddingTree(page)) {
-    const digest = hash(row.text);
-    const key = row.key || row.kind + ':' + digest;
-    desired.set(key, { ...row, key, digest });
-  }
+  const desired = embeddingRows(page);
   const pending = [];
   const promote = [];
   for (const row of desired.values()) {

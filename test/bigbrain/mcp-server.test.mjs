@@ -3073,3 +3073,35 @@ function scopedToken(token, email, scope) {
 function toolNames(listed) {
   return listed.result.tools.map((tool) => tool.name);
 }
+
+test('a passage from an oversized semantic result can be read independently at its indexed revision', async t => {
+  const { syncBrain } = await import('../../src/bigbrain/sync.js');
+  const { searchBrain } = await import('../../src/bigbrain/search.js');
+  const fixture = await createFixture('bigbrain-passage-read-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  const file = path.join(fixture.brainHome, 'people', 'alpha.md');
+  await fs.writeFile(file, '# Alpha\n## Overview\nOther detail.\n## Target\nBicycle service.\n');
+  const running = await startMcpServer({ config, host: '127.0.0.1', port: 0, authToken: 'secret', syncIntervalMs: 0 });
+  t.after(() => running.close());
+  const db = await openDatabase(config);
+  t.after(() => db.close());
+  await syncBrain({ config, apiKey: 'fixture', embedder: async inputs => inputs.map(text => text.includes(' / Target') ? [1, 0] : [0, 1]) });
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, options) => String(url).endsWith('/embeddings')
+    ? Promise.resolve({ ok: true, json: async () => ({ data: [{ embedding: [1, 0] }] }) })
+    : originalFetch(url, options));
+  const result = await searchBrain({ db, config: { ...config, searchContextMaxBytes: 20 }, query: 'cycle repairs', apiKey: 'fixture' });
+  assert.equal(result.retrieval_context.stop_reason, 'budget');
+  const [match] = result.fused;
+  assert.equal(match.embedding_kind, 'section');
+  const read = () => rpc(running.url, 'tools/call', { name: 'read', arguments: {
+    path: match.slug, passage_key: match.embedding_key, expected_revision: match.revision,
+  } }, 'secret');
+  const passage = (await read()).result.structuredContent;
+  assert.equal(passage.page_id, match.page_id);
+  assert.match(passage.text, /Bicycle service/);
+  assert.doesNotMatch(JSON.stringify(passage), /Other detail/);
+  await fs.appendFile(file, 'New revision.\n');
+  assert.match((await read()).error.message, /Page changed/);
+});

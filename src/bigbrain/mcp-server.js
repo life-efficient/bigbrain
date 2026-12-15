@@ -103,6 +103,7 @@ import {
   updateComprehensionSetup,
 } from './overlays/comprehension.js';
 import { queryBrain, searchBrain } from './search.js';
+import { readPassage } from './embedding-index.js';
 import { syncBrain } from './sync.js';
 import {
   SOURCE_TYPE_DEFINITIONS,
@@ -767,12 +768,11 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         createdSince: args.created_since,
         createdUntil: args.created_until,
       }), { arrayKey: 'pages' });
-    case 'read':
-      return toolJson(pageWithCanonicalLink(
-        await readBrainPage({ config, pagePath: args.path }),
-        config,
-        authConfig,
-      ));
+    case 'read': {
+      const page = await readBrainPage({ config, pagePath: args.path });
+      const content = args.passage_key === undefined ? page : readPassage(page, args.passage_key, args.expected_revision);
+      return toolJson(pageWithCanonicalLink(content, config, authConfig));
+    }
     case 'people/contact_channels/list':
     case 'people_contact_channels_list':
       return toolJson(await listContactChannels({ config, pagePath: args.path }));
@@ -2269,6 +2269,8 @@ function toolDefinitions(config = null) {
       inputSchema: {
         type: 'object',
         properties: {
+          passage_key: { type: 'string', description: 'Optional embedding_key from a search result. Read only that passage with its page identity.' },
+          expected_revision: { type: 'string', description: 'For a passage, require the revision returned by search.' },
           path: { type: 'string' },
         },
         required: ['path'],

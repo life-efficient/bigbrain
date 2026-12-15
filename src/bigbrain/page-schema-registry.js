@@ -82,6 +82,7 @@ const PAGE_SCHEMA_RESERVED_FIELDS = new Set([
   'public',
   'public_raw_files',
   'redirect_from',
+  'page_id',
 ]);
 
 export const pageSchemaRegistrySchema = z.object({

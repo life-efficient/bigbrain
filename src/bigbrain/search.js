@@ -11,6 +11,8 @@ import {
 } from './db.js';
 import { DEFAULT_SEARCH_CONTEXT_MAX_BYTES } from './constants.js';
 import { buildFullDocumentEmbeddingInput } from './embedding-payload.js';
+import { contentRevision } from './content-writer.js';
+import { pageIdentity } from './page-identity.js';
 import { parseMarkdownPage } from './markdown.js';
 import { embedTexts, expandQueryVariants, rerankSearchResults } from './openai.js';
 
@@ -245,7 +247,7 @@ export async function searchBrain({
     }
   }
   const finalResults = fused.slice(0, resolvedLimit);
-  const hydratedResults = await hydrateRankedResults(db, finalResults);
+  const hydratedResults = await hydrateRankedResults(db, finalResults, config.brainId);
   const retrievalContext = buildRankedRetrievalContext(hydratedResults, {
     maxBytes: config.searchContextMaxBytes ?? config.answerContextMaxBytes,
   });
@@ -261,7 +263,7 @@ export async function searchBrain({
     queries,
     lexical: (lexicalLists[0] ?? []).map((result) => compactResult(result, explain)),
     semantic: (semanticLists[0] ?? []).map((result) => compactResult(result, explain)),
-    fused: finalResults.map((result) => compactResult(result, explain)),
+    fused: hydratedResults.map(({ retrieval_content, ...result }) => compactResult(result, explain)),
     retrieval_context: retrievalContext,
     reranking,
     ablation_arm: resolvedAblationArm,
@@ -373,14 +375,17 @@ function renderRetrievalContext(results) {
   ].join('\n');
 }
 
-async function hydrateRankedResults(db, results) {
+async function hydrateRankedResults(db, results, brainId) {
   const rows = await getPageContentRecordsBySlugs(db, results.map((result) => result.slug));
   const bySlug = new Map(rows.map((row) => [row.slug, row]));
   return results.map((result) => {
     const row = bySlug.get(result.slug);
     if (row?.body_markdown === undefined || row?.body_markdown === null) return { ...result, retrieval_content: '' };
     const page = parseMarkdownPage(row.body_markdown, row.slug);
-    return { ...result, retrieval_content: buildFullDocumentEmbeddingInput(page) };
+    return {
+      ...result, page_id: pageIdentity(brainId, row.slug, page.frontmatter),
+      revision: contentRevision(row.body_markdown), retrieval_content: buildFullDocumentEmbeddingInput(page),
+    };
   });
 }
 
