@@ -454,35 +454,44 @@ function timestampForSort(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+// An atomic rename can occur between reading a path and statting it. Read
+// the fingerprint and the bytes from the same open file so an old snapshot
+// cannot accidentally acquire a newer snapshot's cache key.
+async function eventSnapshot(store, normalize, force) {
+  const handle = await fs.open(store.filePath, 'r').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  try {
+    const stat = handle ? await handle.stat({ bigint: true }) : null;
+    const key = stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : null;
+    if (!force && store.snapshot?.key === key) return store.snapshot.value;
+    const value = normalize(handle ? JSON.parse(await handle.readFile('utf8')) : null);
+    store.snapshot = { key, value };
+    return value;
+  } finally {
+    await handle?.close();
+  }
+}
+
 export class EventRegistryStore {
   constructor({ filePath = defaultEventRegistryPath(), runtimeId = null, runtimeKind = 'client', now = () => new Date() } = {}) {
     this.filePath = path.resolve(filePath);
     this.runtimeId = runtimeId;
     this.runtimeKind = runtimeKind;
     this.now = now;
-    this.value = null;
-    this.mtimeMs = null;
+    this.snapshot = null;
   }
 
-  async load() {
-    const raw = await fs.readFile(this.filePath, 'utf8').catch((error) => {
-      if (error?.code === 'ENOENT') return null;
-      throw error;
-    });
-    if (raw === null) {
-      this.value = createEmptyEventRegistry({ runtimeId: this.runtimeId, runtimeKind: this.runtimeKind });
-      this.mtimeMs = null;
-      return this.value;
-    }
-    this.value = normalizeEventRegistry(JSON.parse(raw), { runtimeId: this.runtimeId, runtimeKind: this.runtimeKind });
-    this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
-    return this.value;
+  load(force = true) {
+    return eventSnapshot(this, raw => {
+      const defaults = { runtimeId: this.runtimeId, runtimeKind: this.runtimeKind };
+      return raw === null ? createEmptyEventRegistry(defaults) : normalizeEventRegistry(raw, defaults);
+    }, force);
   }
 
-  async get() {
-    const stat = await fs.stat(this.filePath).catch(() => null);
-    if (!this.value || (stat && stat.mtimeMs !== this.mtimeMs) || (!stat && this.mtimeMs !== null)) return this.load();
-    return this.value;
+  get() {
+    return this.load(false);
   }
 
   async save(value, options = {}) {
@@ -506,8 +515,7 @@ export class EventRegistryStore {
         audit: audit ? [...(Array.isArray(current.audit) ? current.audit : []), { ...audit, at: this.now().toISOString() }].slice(-200) : current.audit,
       }, { runtimeId: this.runtimeId, runtimeKind: this.runtimeKind });
       await atomicWriteJson(this.filePath, next);
-      this.value = next;
-      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+      this.snapshot = null;
       return next;
     });
   }
@@ -517,24 +525,15 @@ export class EventInboxStore {
   constructor({ filePath = defaultEventInboxPath(), now = () => new Date() } = {}) {
     this.filePath = path.resolve(filePath);
     this.now = now;
-    this.value = null;
-    this.mtimeMs = null;
+    this.snapshot = null;
   }
 
-  async load() {
-    const raw = await fs.readFile(this.filePath, 'utf8').catch((error) => {
-      if (error?.code === 'ENOENT') return null;
-      throw error;
-    });
-    this.value = normalizeEventInbox(raw === null ? createEmptyEventInbox() : JSON.parse(raw));
-    this.mtimeMs = raw === null ? null : (await fs.stat(this.filePath)).mtimeMs;
-    return this.value;
+  load(force = true) {
+    return eventSnapshot(this, normalizeEventInbox, force);
   }
 
-  async get() {
-    const stat = await fs.stat(this.filePath).catch(() => null);
-    if (!this.value || (stat && stat.mtimeMs !== this.mtimeMs) || (!stat && this.mtimeMs !== null)) return this.load();
-    return this.value;
+  get() {
+    return this.load(false);
   }
 
   async enqueue(event, { deliveryId = null, clientId = 'local-client', subscriptionId = null, deliveryOnly = false } = {}) {
@@ -577,8 +576,7 @@ export class EventInboxStore {
       state.deliveries[resolvedDeliveryId] = record;
       state.updated_at = this.now().toISOString();
       await atomicWriteJson(this.filePath, state);
-      this.value = state;
-      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+      this.snapshot = null;
       return { duplicate: false, event: record, state };
     });
   }
@@ -589,8 +587,7 @@ export class EventInboxStore {
       state.collectors[listenerId] = { ...(state.collectors[listenerId] || {}), ...value };
       state.updated_at = this.now().toISOString();
       await atomicWriteJson(this.filePath, state);
-      this.value = state;
-      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+      this.snapshot = null;
       return state.collectors[listenerId];
     });
   }
@@ -605,8 +602,7 @@ export class EventInboxStore {
       state.updated_at = this.now().toISOString();
       if (next.outcome) state.outcomes[deliveryId] = summarizeEventOutcome(next);
       await atomicWriteJson(this.filePath, state);
-      this.value = state;
-      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+      this.snapshot = null;
       return next;
     });
   }
@@ -630,8 +626,7 @@ export class EventInboxStore {
       state.deliveries[deliveryId] = event;
       state.updated_at = this.now().toISOString();
       await atomicWriteJson(this.filePath, state);
-      this.value = state;
-      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+      this.snapshot = null;
       return withClaimFlag(event, true);
     });
   }
@@ -664,8 +659,7 @@ export class EventInboxStore {
       if (recovered.length) {
         state.updated_at = this.now().toISOString();
         await atomicWriteJson(this.filePath, state);
-        this.value = state;
-        this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+        this.snapshot = null;
       }
       return recovered;
     });
@@ -813,8 +807,7 @@ export class EventInboxStore {
       for (const originId of Object.keys(state.origin_events)) if (!activeOrigins.has(originId)) delete state.origin_events[originId];
       state.updated_at = this.now().toISOString();
       await atomicWriteJson(this.filePath, state);
-      this.value = state;
-      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+      this.snapshot = null;
       return { removed, remaining: Object.keys(state.deliveries).length };
     });
   }

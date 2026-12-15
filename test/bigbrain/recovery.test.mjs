@@ -173,3 +173,19 @@ test('a delivery trace distinguishes saved pages from pending backup without dup
   assert.equal(trace.destinations[0].backup, 'pending');
   assert.deepEqual(trace.destinations[0].paths, ['people/example']);
 });
+
+test('atomic event replacement with identical size and mtime cannot leave the previous delivery cached', async t => {
+  const { root } = await fixture(t);
+  const filePath = path.join(root, 'inbox.json');
+  const inbox = new EventInboxStore({ filePath });
+  const write = async state => {
+    const next = filePath + '.new';
+    await fs.writeFile(next, JSON.stringify({ deliveries: { one: { state } } }));
+    await fs.utimes(next, 1700000000, 1700000000);
+    await fs.rename(next, filePath);
+  };
+  await write('running');
+  assert.equal((await inbox.get()).deliveries.one.state, 'running');
+  await write('ignored');
+  assert.equal((await inbox.get()).deliveries.one.state, 'ignored');
+});
