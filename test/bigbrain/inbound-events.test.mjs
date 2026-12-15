@@ -653,8 +653,8 @@ test('Granola completion webhook is normalized, processed, filed, and deduplicat
     const second = await fetch(url, { method: 'POST', headers, body });
     assert.equal(first.status, 202);
     assert.equal(second.status, 200);
-    for (let attempt = 0; attempt < 20 && executions.length === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5));
-    const filed = (await inbox.list({ state: 'filed' }))[0];
+    const filed = await waitForInboxState(inbox, 'granola', 'filed');
+    assert.equal(executions.length, 1);
     assert.equal(executions[0].type, 'granola.meeting.completed');
     assert.equal(executions[0].payload.granola_id, 'not_test_1');
     assert.equal(executions[0].payload.event_type, 'note.generated');
