@@ -19,6 +19,7 @@ test('structured page queries filter, order, paginate, and count flat front matt
     await fs.writeFile(path.join(fixture.brainHome, 'people', 'alpha.md'), page('Alpha', {
       status: 'active',
       score: '2',
+      code: '"02"',
       enabled: 'true',
       next_touchpoint_at: '2026-08-27T09:00:00Z',
     }), 'utf8');
@@ -48,7 +49,7 @@ test('structured page queries filter, order, paginate, and count flat front matt
         { field: 'score', operator: 'lte', value: 2 },
         { field: 'next_touchpoint_at', operator: 'lte', value: '$as_of', value_type: 'timestamp' },
       ],
-      fields: ['status', 'score', 'next_touchpoint_at'],
+      fields: ['status', 'score', 'code', 'next_touchpoint_at'],
       orderBy: [{ field: 'score', direction: 'asc', value_type: 'number' }],
       asOf: '2026-08-27T12:00:00Z',
       limit: 10,
@@ -57,7 +58,8 @@ test('structured page queries filter, order, paginate, and count flat front matt
     assert.deepEqual(filtered.pages.map((item) => item.slug), ['people/alpha']);
     assert.deepEqual(filtered.pages[0].frontmatter, {
       status: 'active',
-      score: '2',
+      score: 2,
+      code: '02',
       next_touchpoint_at: '2026-08-27T09:00:00Z',
     });
 

@@ -13,22 +13,20 @@ test('Keep in Touch skill owns the review protocol and visible report contract',
     assert.match(skill, new RegExp(`^## ${heading}$`, 'm'));
   }
   const steps = [...skill.matchAll(/^\d+\. [^\n]+:\n([\s\S]*?)(?=^\d+\. |^## )/gm)];
-  assert.equal(steps.length, 4);
+  assert.equal(steps.length, 5);
+  assert.match(steps[1][0], /Reconcile candidate evidence/);
+  assert.match(steps[2][0], /Record a frozen daily batch before contact mutations/);
+  assert.match(steps[3][0], /Apply and verify confirmed contact corrections/);
+  assert.match(steps[4][0], /Refresh and report the reconciled queue/);
   for (const [, body] of steps) assert.match(body, /Anti-patterns:/);
   for (const phrase of [
-    'overlays/keep-in-touch/review',
-    'overlays/keep-in-touch/record_review',
-    'overlays/keep-in-touch/set_frequency',
-    'one outcome for every candidate',
-    '7 days as the default frequency',
-    '3, 7, 14, 30, or 60 days',
-    'Review at most 20 people pages per run by default',
-    'oldest-first from the overlay cursor',
-    'bounded `limit`',
-    'cursor will resume after the last page in this batch',
-    'ordinary natural-language output, not raw MCP JSON',
-    'Do not add Keep in Touch markers',
-    'never send, queue, or log an external message',
+    'overlays/keep-in-touch/review', 'overlays/keep-in-touch/list_due',
+    'record_review', 'set_frequency', 'log_contact',
+    'exactly one outcome per frozen daily candidate',
+    'default seven-day addition frequency', '3, 7, 14, 30, or 60 days',
+    'at most 20 by default, oldest-first', 'limit: 20', 'cursor result',
+    'concise prose report', 'Do not add reminder fields',
+    'Never send or queue a message', 'unsent drafts', 'unresolved coverage',
   ]) assert.match(skill, new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.match(agent, /\$bigbrain-keep-in-touch/);
   assert.match(cases, /research-only/);

@@ -31,8 +31,7 @@ async function fixture(t) {
   await syncBrain({ config, apiKey: null });
   const db = await openDatabase(config);
   t.after(async () => {
-    await db.close?.();
-    db.raw.close?.();
+    await db.close();
     await fs.rm(root, { recursive: true, force: true });
   });
   const original = await fs.readFile(personPath, 'utf8');

@@ -765,7 +765,7 @@ Active deal.
     assert.equal(queried.result.structuredContent.pages[0].slug, 'people/alice');
     assert.deepEqual(queried.result.structuredContent.pages[0].frontmatter, {
       status: 'active',
-      relationship_importance: '1',
+      relationship_importance: 1,
       next_touchpoint_at: '2026-08-27T09:00:00Z',
     });
 

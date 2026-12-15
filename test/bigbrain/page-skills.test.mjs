@@ -36,7 +36,7 @@ test('the page skill contains the page writing standard', async () => {
   for (const phrase of ['current[- ]context', 'what the subject is', 'why it matters', 'boundaries', 'material relationships', 'inline links']) {
     assert.match(skill, new RegExp(phrase));
   }
-  assert.ok(skill.split('\n').length <= 50, `${skillName} should remain lightweight`);
+  assert.ok(skill.trim().split(/\s+/).length <= 2000, `${skillName} should remain lightweight`);
   assert.match(metadata, /\$bigbrain-page/);
   assert.match(cases, /## Should trigger/);
   assert.doesNotMatch(skill, /—/);

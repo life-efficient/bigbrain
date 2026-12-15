@@ -198,8 +198,7 @@ test('Keep in Touch returns the entire registry and paginates due contacts beyon
     await assert.rejects(buildKeepInTouchDuePayload(config, db, { cursor: -1 }), /cursor/);
     await assert.rejects(buildKeepInTouchDuePayload(config, db, { asOf: 'invalid' }), /as_of/);
   } finally {
-    await db.close?.();
-    db.raw.close?.();
+    await db.close();
     await fs.rm(fixture.rootDir, { recursive: true, force: true });
   }
 });

@@ -373,6 +373,7 @@ Migration source page.
 
 async function createFixture(prefix, t) {
   if (!process.env.TEST_DATABASE_URL) {
+    if (process.env.BIGBRAIN_REQUIRE_POSTGRES === '1') throw new Error('Missing required TEST_DATABASE_URL');
     t.skip('TEST_DATABASE_URL is not set.');
     return null;
   }
@@ -394,6 +395,7 @@ async function createFixture(prefix, t) {
     await db.close?.();
   } catch (error) {
     await fs.rm(rootDir, { recursive: true, force: true });
+    if (process.env.BIGBRAIN_REQUIRE_POSTGRES === '1') throw error;
     t.skip(`Postgres backend unavailable: ${error.message}`);
     return null;
   }
