@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { assertRevision } from './content-writer.js';
+import { assertRevision, contentRevision } from './content-writer.js';
 import { parseMarkdownPage, slugFromPath } from './markdown.js';
 import { assertAllowedPagePath, createBrainPage, normalizePagePath, readBrainPage, updateBrainPage } from './page-ops.js';
 import { findActiveMemberByPersonSlug, listActiveMembers, memberMapByPersonSlug, resolveActorMember } from './members.js';
@@ -260,7 +260,10 @@ export async function resolveAssigneeFilter({ db, assignee, actor, memberResolut
 
 async function readTaskPages(config, memberMap) {
   const taskDir = path.join(config.brainDir, 'tasks');
-  const files = await listMarkdownFiles(taskDir).catch(() => []);
+  const files = await listMarkdownFiles(taskDir).catch(error => {
+    if (error.code === 'ENOENT' && error.path === taskDir) return [];
+    throw error;
+  });
   const pages = [];
   for (const fullPath of files) {
     if (isTaskDocumentationFile(fullPath)) continue;
@@ -268,7 +271,7 @@ async function readTaskPages(config, memberMap) {
     const slug = slugFromPath(config.brainDir, fullPath);
     const parsed = parseMarkdownPage(raw, slug);
     const stat = await fs.stat(fullPath);
-    pages.push(decorateParsedTask(parsed, memberMap, stat.mtime.toISOString()));
+    pages.push({ ...decorateParsedTask(parsed, memberMap, stat.mtime.toISOString()), revision: contentRevision(raw) });
   }
   return pages;
 }
@@ -336,6 +339,7 @@ function compactTaskSummary(task) {
   const openQuestions = openQuestionsMetadata(task.body);
   return {
     slug: task.slug,
+    revision: task.revision,
     title: task.title,
     status: task.status,
     readiness: task.readiness,

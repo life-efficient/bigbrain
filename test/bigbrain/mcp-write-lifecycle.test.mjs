@@ -38,7 +38,7 @@ async function fixture(t) {
   const first = await write('initial', {
     title: 'Observatory', body: 'Initial requirement: quartzprism.', frontmatter: { aliases: ['Star tracker', 'Sky, North'] },
   }, 'create_page');
-  return { first, write, read: () => invoke('read', { path: page }), search: query => invoke('search', { query }) };
+  return { first, write, invoke, config, read: () => invoke('read', { path: page }), search: query => invoke('search', { query }) };
 }
 
 test('a blank replacement cannot erase the briefing while updating metadata', async t => {
@@ -87,4 +87,46 @@ test('retrying a superseded operation does not present a newer page under an old
   const current = await read();
   assert.equal(current.revision, approval.revision);
   assert.equal(current.timeline_entries.length, 3);
+});
+
+test('a task summary provides a safe revision for status updates and retries', async t => {
+  const { invoke, write } = await fixture(t);
+  const task = 'tasks/calibrate';
+  const initial = await write('calibrate', {
+    path: task, title: 'Calibrate sensors', body: 'Check the reference light.', source: ['projects/observatory'],
+  }, 'tasks/create');
+  const snapshot = (await invoke('tasks/summary', {})).tasks[0];
+  assert.equal(snapshot.revision, initial.revision);
+  assert.equal('body' in snapshot, false);
+  const claim = () => write('begin', {
+    path: task, expected_revision: snapshot.revision, status: 'in_progress',
+  }, 'tasks/update');
+  const claimed = await claim();
+  assert.equal((await claim()).receipt.replayed, true);
+  await assert.rejects(write('stale', {
+    path: task, expected_revision: snapshot.revision, status: 'waiting',
+  }, 'tasks/update'), /latest revision/);
+  const listed = (await invoke('tasks/list', {})).tasks[0];
+  assert.equal(listed.revision, claimed.revision);
+  const finish = () => write('finish', {
+    path: task, expected_revision: listed.revision, status: 'done',
+    timeline_entry: 'Verified reference. No successor task needed: calibration is complete.',
+  }, 'tasks/update');
+  await finish();
+  assert.equal((await finish()).receipt.replayed, true);
+  assert.equal((await invoke('tasks/summary', {})).total, 0);
+  const final = await invoke('tasks/get', { path: task });
+  assert.equal(final.status, 'done');
+  assert.equal(final.body, initial.body);
+  assert.deepEqual(final.source_slugs, initial.source_slugs);
+  assert.equal(final.timeline_entries.length, 3);
+});
+
+test('an unreadable task directory cannot masquerade as an empty task list', async t => {
+  const { config, invoke } = await fixture(t);
+  const dir = path.join(config.brainDir, 'tasks');
+  await fs.rm(dir, { recursive: true, force: true });
+  assert.equal((await invoke('tasks/summary', {})).total, 0);
+  await fs.writeFile(dir, 'This should be a directory.');
+  await assert.rejects(invoke('tasks/summary', {}), /ENOTDIR|not a directory/);
 });
