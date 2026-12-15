@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { assertRevision } from './content-writer.js';
 import { parseMarkdownPage, slugFromPath } from './markdown.js';
 import { assertAllowedPagePath, createBrainPage, normalizePagePath, readBrainPage, updateBrainPage } from './page-ops.js';
 import { findActiveMemberByPersonSlug, listActiveMembers, memberMapByPersonSlug, resolveActorMember } from './members.js';
@@ -114,6 +115,7 @@ export async function auditTaskHygiene({
 
 export async function createTaskPage({
   config,
+  beforeWrite,
   db,
   title,
   body,
@@ -149,6 +151,7 @@ export async function createTaskPage({
   const slug = taskPath ? normalizeTaskSlug(taskPath) : `tasks/${slugify(normalizedTitle)}`;
   const page = await createBrainPage({
     config,
+    beforeWrite,
     pagePath: slug,
     title: normalizedTitle,
     body: normalizedBody,
@@ -173,6 +176,9 @@ export async function createTaskPage({
 
 export async function updateTaskPage({
   config,
+  beforeWrite,
+  expectedRevision,
+  title,
   db,
   path: taskPath,
   body = null,
@@ -193,6 +199,7 @@ export async function updateTaskPage({
 } = {}) {
   const relative = normalizeTaskPagePath(taskPath);
   const existing = await readBrainPage({ config, pagePath: relative });
+  assertRevision(expectedRevision, existing.revision);
   const parsed = parseMarkdownPage(existing.markdown, relative.replace(/\.md$/i, ''));
   const previousStatus = normalizeStatus(parsed.frontmatter.status || 'open');
   const statusProvided = status !== null && status !== undefined;
@@ -221,10 +228,13 @@ export async function updateTaskPage({
   }
   if (waitingOn !== null && waitingOn !== undefined) frontmatterPatch.waiting_on = waitingOn;
   Object.assign(frontmatterPatch, frontmatterValues || {});
+  if (title !== undefined) frontmatterPatch.title = requireNonEmpty(title, 'title');
 
   const nextBody = body === null || body === undefined ? parsed.compiledTruth : requireNonEmpty(body, 'body');
   const page = await updateBrainPage({
     config,
+    beforeWrite,
+    expectedRevision: existing.revision,
     pagePath: relative,
     compiledTruth: nextBody,
     timelineEntry: timelineEntries ?? timelineEntry ?? 'Task updated.',
@@ -293,7 +303,7 @@ async function normalizeAndValidateAssignees(db, assignees, actor = null, member
 
 function decorateTaskPage(page, memberMap) {
   const parsed = parseMarkdownPage(page.markdown, page.slug);
-  return decorateParsedTask(parsed, memberMap, null, page.path);
+  return { ...decorateParsedTask(parsed, memberMap, null, page.path), revision: page.revision };
 }
 
 function decorateParsedTask(parsed, memberMap, updatedAt = null, pagePath = null) {

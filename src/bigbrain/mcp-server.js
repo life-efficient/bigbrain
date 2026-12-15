@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 
+import { runTaskWrite } from './task-write.js';
 import { DEFAULT_RAW_FILE_MAX_BYTES } from './constants.js';
 import { callSubstackLedger, substackLedgerInputSchema, substackWorkflow } from './substack-mcp.js';
 import { callRssLedger, rssLedgerInputSchema, rssWorkflow } from './rss-mcp.js';
@@ -439,7 +440,14 @@ async function callTool({ config, params, gitBackupEnabled, actor, authConfig, r
     await assertRoleAllowed({ config, name, args, actor, authConfig });
     const result = await executeToolCall({ config, name, args, gitBackupEnabled, actor, authConfig });
     if (isAuditedTool(name)) {
-      await auditMcpToolCall(config, { actor, name, args, authConfig, requestId });
+      try {
+        await auditMcpToolCall(config, { actor, name, args, authConfig, requestId });
+      } catch (error) {
+        const value = result.structuredContent;
+        if (value?.receipt?.status !== 'saved') throw error;
+        console.warn('BigBrain saved a task but could not record its audit entry.');
+        return toolJson({ ...value, receipt: { ...value.receipt, audit: 'pending' } });
+      }
     }
     return result;
   } catch (error) {
@@ -566,18 +574,9 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
       return toolJson(await toolTasksGet(config, args));
     case 'tasks/hygiene':
       return toolJson(await toolTasksHygiene(config, args, actor, authConfig));
-    case 'tasks/create': {
-      const task = await toolTasksCreate(config, args, actor, authConfig);
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      await recordWriteProvenance(config, args.path || task.path, args.provenance, args.commit_message);
-      return toolJson(task);
-    }
-    case 'tasks/update': {
-      const task = await toolTasksUpdate(config, args, actor, authConfig);
-      await postWriteMaintenance(config, gitBackupEnabled, actor, args.commit_message);
-      await recordWriteProvenance(config, args.path, args.provenance, args.commit_message);
-      return toolJson(task);
-    }
+    case 'tasks/create':
+    case 'tasks/update':
+      return toolJson(await toolTaskWrite({ config, name, args, actor, authConfig, gitBackupEnabled }));
     case 'rss/workflow':
     case 'rss_workflow':
       return toolJson(await rssWorkflow(args));
@@ -1091,7 +1090,7 @@ async function auditMcpToolCall(config, { actor, name, args, authConfig, request
         ...(error ? { error: boundedAuditString(error) } : {}),
       },
     });
-    await enforceAuditRetention(db, config);
+    await enforceAuditRetention(db, config).catch(() => console.warn('BigBrain audit retention deferred.'));
   } finally {
     await db.close?.();
   }
@@ -1432,49 +1431,33 @@ async function toolTasksHygiene(config, args, actor, authConfig) {
   }
 }
 
-async function toolTasksCreate(config, args, actor, authConfig) {
+async function toolTaskWrite({ config, name, args, actor, authConfig, gitBackupEnabled }) {
   const db = await openDatabase(config);
   try {
-    return await createTaskPage({
-      config,
-      db,
-      title: args.title,
-      body: args.body,
-      assignees: args.assignees || [],
-      status: args.status || 'open',
-      priority: args.priority || 'p3',
-      readiness: args.readiness || 'underspecified',
-      executionMode: args.execution_mode || 'agent',
-      source: args.source || [],
-      waitingOn: args.waiting_on || [],
-      path: args.path || null,
-      timelineEntries: timelineForMutation(args, actor, 'Task created through MCP.'),
-      actor,
-      memberResolution: memberResolutionFromAuthConfig(authConfig),
-    });
-  } finally {
-    await db.close?.();
-  }
-}
-
-async function toolTasksUpdate(config, args, actor, authConfig) {
-  const db = await openDatabase(config);
-  try {
-    return await updateTaskPage({
-      config,
-      db,
-      path: args.path,
-      body: args.body,
-      status: args.status,
-      priority: args.priority,
-      readiness: args.readiness,
-      executionMode: args.execution_mode,
-      assignees: args.assignees,
-      source: args.source,
-      waitingOn: args.waiting_on,
-      timelineEntry: timelineForMutation(args, actor, 'Task updated through MCP.'),
-      actor,
-      memberResolution: memberResolutionFromAuthConfig(authConfig),
+    const create = name === 'tasks/create';
+    const write = create ? createTaskPage : updateTaskPage;
+    return await runTaskWrite({
+      config, db, actor, name, args,
+      apply: (beforeWrite, retryPath) => write({
+        config, db, beforeWrite,
+        path: retryPath || args.path,
+        title: args.title,
+        expectedRevision: args.expected_revision,
+        body: args.body,
+        status: args.status,
+        priority: args.priority,
+        readiness: args.readiness,
+        executionMode: args.execution_mode,
+        assignees: args.assignees,
+        source: args.source,
+        waitingOn: args.waiting_on,
+        timelineEntries: timelineForMutation(args, actor, create ? 'Task created through MCP.' : 'Task updated through MCP.'),
+        actor,
+        memberResolution: memberResolutionFromAuthConfig(authConfig),
+      }),
+      read: (path) => getTaskPage({ config, db, path }),
+      index: (path) => syncBrain({ config, changedPaths: [path] }),
+      backup: gitBackupEnabled && canRunGitBackup(actor) ? () => backupGitChanges(config, args.commit_message) : null,
     });
   } finally {
     await db.close?.();
@@ -3838,6 +3821,8 @@ function taskWriteSchema({ requireBody = false, update = false } = {}) {
     type: 'object',
     properties: {
       ...mutationProperties(),
+      operation_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Stable ID for this single change. Retry the same request with this ID to finish pending steps without repeating the edit. Defaults to a hash of the request including source metadata.' },
+      ...(update ? { expected_revision: revisionField() } : {}),
       path: { type: 'string', description: update ? 'Existing task path under tasks/.' : 'Optional destination path under tasks/.' },
       title: { type: 'string' },
       body: { type: 'string' },
