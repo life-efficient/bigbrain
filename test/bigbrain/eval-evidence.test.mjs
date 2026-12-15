@@ -69,3 +69,11 @@ test('an explicit missing fact fails the evaluation despite a correct top result
   assert.equal(report.gates.passed, false);
   assert.doesNotMatch(JSON.stringify(report), /confirmed|pending review|garden/i);
 });
+
+test('latency reporting includes the tail and leaves unrecorded times unscored', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ...score(), latency_ms: i + 1 }));
+  const report = summarizeRetrievalEvalResults([...rows, { ...score(), latency_ms: null }]);
+  assert.equal(report.latency_ms_p50, 10);
+  assert.equal(report.latency_ms_p95, 19);
+  assert.equal(summarizeRetrievalEvalResults([]).latency_ms_p95, null);
+});

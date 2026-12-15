@@ -1,4 +1,7 @@
 export const METRIC_GLOSSARY = Object.freeze({
+  context_expected_rate: 'Fraction of observed responses containing the expected page or its passage.',
+  evidence_pass_rate: 'Fraction of labeled contexts with the expected source, required groups and literal evidence and without forbidden text.',
+  latency_ms_p95: 'Nearest-rank 95th percentile of elapsed search time in milliseconds.',
   hit_at_1: 'Share of cases where a relevant source is ranked first.',
   hit_at_3: 'Share of cases where a relevant source appears in the top three results.',
   hit_at_5: 'Share of cases where a relevant source appears in the top five results.',

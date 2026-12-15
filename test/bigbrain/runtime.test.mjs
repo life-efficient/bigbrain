@@ -1030,7 +1030,7 @@ shared retrieval target
     assert.equal(DEFAULT_SEARCH_MODE, 'balanced');
     assert.equal(defaultResult.mode, 'balanced');
     assert.equal(defaultResult.explain.rerank_enabled, false);
-    assert.equal(defaultResult.ranking_policy, 'combined');
+    assert.equal(defaultResult.ranking_policy, 'contextual');
     assert.equal(rerankCalls, 0);
 
     const rerankedResult = await searchBrain({

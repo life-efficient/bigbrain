@@ -962,12 +962,14 @@ function buildEvalReport({
     redacted: redact,
     results,
     _meta: {
-      metric_glossary: metricGlossary(['hit_at_1', 'hit_at_3', 'hit_at_5', 'mrr', 'recall_at_k', 'negative_clean_rate']),
+      metric_glossary: metricGlossary(['hit_at_1', 'hit_at_3', 'hit_at_5', 'mrr', 'recall_at_k', 'negative_clean_rate', 'context_expected_rate', 'evidence_pass_rate', 'latency_ms_p95']),
     },
   };
 }
 
 export function summarizeRetrievalEvalResults(results) {
+  const times = results.map(r => r.latency_ms).filter(Number.isFinite).sort((a,b) => a - b);
+  const percentile = p => times.length ? times[Math.ceil(times.length * p) - 1] : null;
   const observed = results.filter(row => typeof row.context_expected === 'boolean');
   const evidence = observed.filter(row => typeof row.evidence_passed === 'boolean');
   const optionalMean = key => {
@@ -1045,7 +1047,9 @@ export function summarizeRetrievalEvalResults(results) {
     negative_case_count: negativeCases.length,
     negative_clean: negativeClean,
     negative_clean_rate: negativeCases.length ? negativeClean / negativeCases.length : 1,
-    latency_ms_avg: mean(results.map((result) => result.latency_ms)),
+    latency_ms_avg: times.length ? mean(times) : null,
+    latency_ms_p50: percentile(0.5),
+    latency_ms_p95: percentile(0.95),
   };
 }
 

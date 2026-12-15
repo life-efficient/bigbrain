@@ -120,7 +120,7 @@ export const RANKING_EXPERIMENT_POLICIES = Object.freeze({
     graphRelationalOnly: true,
   }),
 });
-export const DEFAULT_RANKING_POLICY = 'combined';
+export const DEFAULT_RANKING_POLICY = 'contextual';
 export const SEARCH_MODE_BUNDLES = Object.freeze({
   conservative: Object.freeze({
     expansion: false,
