@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { dashboardBuildOptions } from '../src/bigbrain/dashboard-build.js';
 import { context } from 'esbuild';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -8,16 +9,10 @@ const repoRoot = path.resolve(scriptDir, '..');
 const entryPoint = path.join(repoRoot, 'src', 'dashboard-client', 'main.jsx');
 const outfile = path.join(repoRoot, '.bigbrain-dashboard', 'dashboard-client.js');
 
+const options = dashboardBuildOptions(entryPoint, outfile, { development: true });
 const buildContext = await context({
-  entryPoints: [entryPoint],
-  bundle: true,
-  format: 'esm',
-  platform: 'browser',
-  outfile,
-  sourcemap: 'inline',
-  jsx: 'automatic',
-  target: ['es2022'],
-  plugins: [{
+  ...options,
+  plugins: [...options.plugins, {
     name: 'bigbrain-dashboard-dev-log',
     setup(build) {
       build.onEnd((result) => {

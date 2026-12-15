@@ -864,7 +864,7 @@ test('3D force teardown leaves transient particle groups for the graph destructo
 
 test('dashboard build guards three-force-graph particle teardown without patching node_modules', async () => {
   const buildScript = await fs.readFile(
-    new URL('../../scripts/build-dashboard-client.mjs', import.meta.url),
+    new URL('../../src/bigbrain/dashboard-build.js', import.meta.url),
     'utf8',
   );
 

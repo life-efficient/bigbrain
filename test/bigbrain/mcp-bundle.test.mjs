@@ -31,3 +31,15 @@ test('MCP bundle runtime paths exist in the source checkout', async () => {
     await assert.doesNotReject(() => fs.stat(path.join(repoRoot, relativePath)), relativePath);
   }
 });
+
+test('production dashboard is minified, map-free and within the transfer budget', async () => {
+  const { dashboardBuildOptions } = await import('../../src/bigbrain/dashboard-build.js');
+  const { build } = await import('esbuild');
+  const options = dashboardBuildOptions(path.join(repoRoot, 'src/dashboard-client/main.jsx'), 'dashboard-client.js');
+  const dev = dashboardBuildOptions('main.jsx', 'out.js', { development: true });
+  assert.equal(dev.sourcemap, 'inline');
+  assert.deepEqual(options.plugins, dev.plugins);
+  const result = await build({ ...options, write: false });
+  assert.ok(result.outputFiles[0].contents.length < 3_500_000);
+  assert.equal(result.outputFiles[0].text.includes('//# sourceMappingURL=data:'), false);
+});

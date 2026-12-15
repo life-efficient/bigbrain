@@ -1,11 +1,12 @@
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
+import { dashboardBuildOptions } from './dashboard-build.js';
 import { build } from 'esbuild';
 
 import {
@@ -113,6 +114,9 @@ export async function createDashboardRequestHandler(config, {
 } = {}) {
   const db = await openDatabase(config);
   const clientAssetPath = await ensureDashboardAssets(config);
+  // Pin HTML and JS to the same immutable bytes for the life of this handler.
+  const clientAsset = isDashboardDevRuntime() ? null : await fs.readFile(clientAssetPath);
+  const assetVersion = clientAsset ? createHash('sha256').update(clientAsset).digest('hex') : '';
   const authEnabled = authRoutesEnabled(authConfig);
   const resolvedDashboardSurface = resolveDashboardSurface(authConfig, dashboardSurface);
   const normalizedBasePath = normalizeDashboardBasePath(basePath);
@@ -227,7 +231,7 @@ export async function createDashboardRequestHandler(config, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
         });
-        res.end(renderAppHtml({ devVersionPath: dashboardDevVersionPath, dashboardBasePath: normalizedBasePath }));
+        res.end(renderAppHtml({ assetVersion, devVersionPath: dashboardDevVersionPath, dashboardBasePath: normalizedBasePath }));
         return;
       }
       if (isPublicAppPath(requestUrl.pathname)) {
@@ -244,7 +248,7 @@ export async function createDashboardRequestHandler(config, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
         });
-        res.end(renderAppHtml({ devVersionPath: dashboardDevVersionPath, dashboardBasePath: normalizedBasePath }));
+        res.end(renderAppHtml({ assetVersion, devVersionPath: dashboardDevVersionPath, dashboardBasePath: normalizedBasePath }));
         return;
       }
       if (isSharedAppPath(requestUrl.pathname)) {
@@ -261,7 +265,7 @@ export async function createDashboardRequestHandler(config, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
         });
-        res.end(renderAppHtml({ devVersionPath: dashboardDevVersionPath, dashboardBasePath: normalizedBasePath }));
+        res.end(renderAppHtml({ assetVersion, devVersionPath: dashboardDevVersionPath, dashboardBasePath: normalizedBasePath }));
         return;
       }
       if (isDashboardAppPath(requestUrl.pathname, normalizedBasePath)) {
@@ -269,7 +273,7 @@ export async function createDashboardRequestHandler(config, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
         });
-        res.end(renderAppHtml({ devVersionPath: dashboardDevVersionPath, dashboardBasePath: normalizedBasePath }));
+        res.end(renderAppHtml({ assetVersion, devVersionPath: dashboardDevVersionPath, dashboardBasePath: normalizedBasePath }));
         return;
       }
       if (requestUrl.pathname === '/favicon.ico') {
@@ -285,7 +289,14 @@ export async function createDashboardRequestHandler(config, {
         return;
       }
       if (requestUrl.pathname === `/assets/${dashboardBundleFilename}`) {
-        await serveFile(res, clientAssetPath, 'application/javascript; charset=utf-8');
+        if (!clientAsset) return serveFile(res, clientAssetPath, 'application/javascript; charset=utf-8');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': requestUrl.searchParams.get('v') === assetVersion
+            ? 'public, max-age=31536000, immutable'
+            : 'no-store',
+        });
+        res.end(clientAsset);
         return;
       }
       if (requestUrl.pathname === '/api/schema') return json(res, { markdown: renderSchemaMarkdown() });
@@ -554,16 +565,7 @@ async function ensureDashboardAssets(config) {
   const outfile = path.join(outdir, dashboardBundleFilename);
   await fs.mkdir(outdir, { recursive: true });
   try {
-    await build({
-      entryPoints: [dashboardClientEntry],
-      bundle: true,
-      format: 'esm',
-      platform: 'browser',
-      outfile,
-      sourcemap: 'inline',
-      jsx: 'automatic',
-      target: ['es2022'],
-    });
+    await build(dashboardBuildOptions(dashboardClientEntry, outfile, { development: isDashboardDevRuntime() }));
   } catch (error) {
     throw new Error('BigBrain could not prepare the dashboard runtime. This installation is missing the packaged dashboard assets. Update or reinstall BigBrain, then retry.', { cause: error });
   }
@@ -751,7 +753,7 @@ function isExplorerPath(pathname) {
     || pathname === '/api/explorer/blob';
 }
 
-function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBasePath = '' } = {}) {
+function renderAppHtml({ assetVersion = '', devVersionPath = '/__bigbrain/dev-version', dashboardBasePath = '' } = {}) {
   const normalizedDashboardBasePath = normalizeDashboardBasePath(dashboardBasePath);
   return `<!doctype html>
 <html>
@@ -2538,7 +2540,7 @@ function renderAppHtml({ devVersionPath = '/__bigbrain/dev-version', dashboardBa
   <body data-dashboard-base-path="${escapeHtmlAttribute(normalizedDashboardBasePath)}">
     <div id="root"></div>
     ${dashboardDevReloadScript(devVersionPath)}
-    <script type="module" src="/assets/${dashboardBundleFilename}"></script>
+    <script type="module" src="/assets/${dashboardBundleFilename}${assetVersion ? `?v=${assetVersion}` : ''}"></script>
   </body>
 </html>`;
 }
