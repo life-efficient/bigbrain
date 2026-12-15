@@ -10,6 +10,7 @@ import {
   listPageAliasRecords,
   semanticSearch,
 } from './db.js';
+import { applyRankingSignals } from './ranking-signals.js';
 import { embeddingRows } from './embedding-index.js';
 import { buildRankedRetrievalContext } from './retrieval-context.js';
 export { buildRankedRetrievalContext, formatRetrievalContext } from './retrieval-context.js';
@@ -78,6 +79,13 @@ export const RANKING_EXPERIMENT_POLICIES = Object.freeze({
     queryContainsTitle: false,
     canonicalKind: false,
     activeState: true,
+    graphDepth: 0,
+  }),
+  contextual: Object.freeze({
+    queryContainsTitle: true,
+    canonicalKind: true,
+    activeState: true,
+    rankingSignals: true,
     graphDepth: 0,
   }),
   combined: Object.freeze({
@@ -159,6 +167,7 @@ export async function searchBrain({
   explain = false,
   apiKey = process.env.OPENAI_API_KEY,
   reranker = rerankSearchResults,
+  queryEmbedder = embedTexts,
   ablationArm = null,
   strictRetrieval = false,
   rankingPolicy = DEFAULT_RANKING_POLICY,
@@ -181,7 +190,7 @@ export async function searchBrain({
   const semanticEnabled = ablationProfile?.semantic ?? true;
   // Start semantic I/O before scheduling SQLite's synchronous lexical work.
   const semanticPromise = semanticEnabled
-    ? semanticSearchLists({ db, config, queries, limit: innerLimit, apiKey })
+    ? semanticSearchLists({ db, config, queries, limit: innerLimit, apiKey, queryEmbedder })
     : Promise.resolve({ lists: [], skippedReason: null });
   const lexicalPromise = Promise.resolve().then(async () => lexicalEnabled
     ? (await Promise.all(queries
@@ -298,6 +307,7 @@ export async function queryBrain({
   explain = false,
   apiKey = process.env.OPENAI_API_KEY,
   reranker = rerankSearchResults,
+  queryEmbedder = embedTexts,
   rankingPolicy = DEFAULT_RANKING_POLICY,
 } = {}) {
   const effectiveQuestion = question || query;
@@ -311,6 +321,7 @@ export async function queryBrain({
     explain,
     apiKey,
     reranker,
+    queryEmbedder,
     rankingPolicy,
   });
   return {
@@ -421,7 +432,7 @@ export function shouldAutoExpandQuery(query) {
   return wordCount >= 6;
 }
 
-async function semanticSearchLists({ db, config, queries, limit, apiKey }) {
+async function semanticSearchLists({ db, config, queries, limit, apiKey, queryEmbedder }) {
   if (!apiKey) {
     return {
       lists: [],
@@ -441,7 +452,7 @@ async function semanticSearchLists({ db, config, queries, limit, apiKey }) {
     };
   }
 
-  const queryVectors = await embedTexts(queries, config.openaiEmbeddingModel, apiKey);
+  const queryVectors = await queryEmbedder(queries, config.openaiEmbeddingModel, apiKey);
   if (queryVectors.length === 0) {
     return {
       lists: [],
@@ -688,6 +699,7 @@ export function applyRankingExperimentPolicy(results, {
   intent = classifyQueryIntent(query),
   profile = RANKING_EXPERIMENT_POLICIES.baseline,
 } = {}) {
+  if (profile.rankingSignals && !asksForRawEvidence(query)) applyRankingSignals(results, query);
   if (profile.queryContainsTitle && intent === 'entity') applyQueryContainsTitleBoost(results, query);
   if (profile.canonicalKind && !asksForRawEvidence(query)) applyCanonicalKindPreference(results);
   if (profile.activeState && shouldPreferActiveTasks(query, intent)) applyActiveTaskPreference(results);

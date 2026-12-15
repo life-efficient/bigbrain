@@ -810,7 +810,7 @@ async function handleEval(args, global) {
     const common = {
       mode: argValue(args, '--mode') || undefined,
       arm: argValue(args, '--arm') || null,
-      rankingPolicy: argValue(args, '--ranking-policy') || 'baseline',
+      rankingPolicy: argValue(args, '--ranking-policy') || undefined,
       limit: argValue(args, '--limit') ? Number(argValue(args, '--limit')) : undefined,
       failOnRegression: casesPath || loadedDefault ? args.includes('--fail-on-private-regression') : true,
       redact: args.includes('--redact'),
