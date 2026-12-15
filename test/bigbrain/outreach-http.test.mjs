@@ -90,6 +90,18 @@ test('Outreach HTTP persists audience review state without changing canonical pa
       assert.equal(await fs.readFile(path.join(fixture.brainHome, relativePath), 'utf8'), content);
     }
 
+    const summary = await request(base, '/summary');
+    assert.deepEqual(summary.summary, persisted.summary);
+    for (const [key, count] of Object.entries(summary.counts)) assert.equal(count, persisted[key].length);
+    await request(base, '/prospects', {...candidate, page_slug: 'people/bob'});
+    const route = '/audience-members?audience_id=family-offices&limit=1';
+    const first = await request(base, route);
+    assert.equal(first.next_cursor, 1);
+    const second = await request(base, route + '&cursor=' + first.next_cursor);
+    assert.equal(second.next_cursor, null);
+    assert.deepEqual([...first.members, ...second.members].map(row => row.person.slug).sort(), ['people/alice', 'people/bob']);
+    await request(base, route + '&cursor=-1', undefined, 400);
+    await request(base, '/summary', {}, 405);
     await request(base, '', {}, 405);
     await request(base, '/people', {}, 405);
     for (const route of ['/audiences', '/audiences/update', '/prospects', '/prospects/review']) {

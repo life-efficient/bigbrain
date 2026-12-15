@@ -59,6 +59,13 @@ export async function listOverlayRecords(db, options = {}) {
   const scopeKeyPrefix = options.scopeKeyPrefix == null ? null : normalizeIdentifier(options.scopeKeyPrefix, 'scopeKeyPrefix');
   const limit = normalizeListLimit(options.limit);
   const cursor = normalizeCursor(options.cursor);
+  const filters = [];
+  const values = [];
+  for (const [column, value] of [['page_slug', options.pageSlug], ['audience_id', options.audienceId]]) {
+    if (value == null) continue;
+    values.push(value);
+    filters.push(`AND data_json->>'${column}' = ${db.backend === 'postgres' ? '$' + (6 + values.length) : '?'}`);
+  }
 
   if (db.backend === 'postgres') {
     const result = await db.query(`
@@ -68,10 +75,11 @@ export async function listOverlayRecords(db, options = {}) {
         AND overlay_id = $2
         AND ($3::text IS NULL OR record_type = $3)
         AND ($4::text IS NULL OR scope_key = $4 OR scope_key LIKE $4 || '/%')
+      ${filters.join(' ')}
       ORDER BY record_type, scope_key
       OFFSET $5
       LIMIT $6
-    `, [ownerKey, overlayId, recordType, scopeKeyPrefix, cursor, limit]);
+    `, [ownerKey, overlayId, recordType, scopeKeyPrefix, cursor, limit, ...values]);
     return result.rows.map(normalizeRecordRow);
   }
 
@@ -82,9 +90,10 @@ export async function listOverlayRecords(db, options = {}) {
       AND overlay_id = ?
       AND (? IS NULL OR record_type = ?)
       AND (? IS NULL OR scope_key = ? OR scope_key LIKE ? || '/%')
+    ${filters.join(' ')}
     ORDER BY record_type, scope_key
     LIMIT ? OFFSET ?
-  `).all(ownerKey, overlayId, recordType, recordType, scopeKeyPrefix, scopeKeyPrefix, scopeKeyPrefix, limit, cursor)
+  `).all(ownerKey, overlayId, recordType, recordType, scopeKeyPrefix, scopeKeyPrefix, scopeKeyPrefix, ...values, limit, cursor)
     .map(normalizeRecordRow);
 }
 

@@ -9,7 +9,7 @@ import { openDatabase } from '../../src/bigbrain/db.js';
 import { getOverlayRecord, upsertOverlayRecord } from '../../src/bigbrain/overlay-store.js';
 import { syncBrain } from '../../src/bigbrain/sync.js';
 import {
-  buildOutreachPayload, createOutreachAudience, updateOutreachAudience,
+  buildOutreachPayload, outreachSummary, outreachAudienceMembers, createOutreachAudience, updateOutreachAudience,
   addOutreachProspect, reviewOutreachProspect,
 } from '../../src/bigbrain/overlays/outreach.js';
 
@@ -74,6 +74,8 @@ test('Outreach separates owners and refuses cross-owner identifiers', async () =
     await createOutreachAudience(db, audienceInput, { actor });
     const prospect = await addOutreachProspect(db, prospectInput, { actor });
     assert.equal((await buildOutreachPayload(fixture.config, db)).audiences.length, 0);
+    assert.equal((await outreachSummary(fixture.config, db)).counts.people, 0);
+    await assert.rejects(outreachAudienceMembers(db, {audienceId: audienceInput.id}), {statusCode: 404});
     await assert.rejects(() => updateOutreachAudience(db, { id: audienceInput.id, expected_revision: 1, name: 'Hijack' }), { statusCode: 404 });
     await assert.rejects(() => reviewOutreachProspect(db, { id: prospect.id, expected_revision: 1, status: 'rejected' }), { statusCode: 404 });
     await assert.rejects(() => addOutreachProspect(db, prospectInput), { statusCode: 404 });

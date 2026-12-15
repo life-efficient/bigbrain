@@ -21,6 +21,66 @@ export function outreachOwnerKey(actor = null) {
   return actor?.email ? `member:${String(actor.email).trim().toLowerCase()}` : 'local';
 }
 
+const outreachOverlay = Object.freeze({ id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 6 });
+
+export async function outreachSummary(config, db, {actor = null} = {}) {
+  // Legacy message/prospect memberships count until the explicit entity
+  // migration. No contact history, page bodies or candidate matching needed.
+  const owner = outreachOwnerKey(actor);
+  const sql = `WITH records AS (
+      SELECT record_type, data_json->>'status' AS status, data_json->>'page_slug' AS slug,
+        data_json->>'page_type' AS page_type
+      FROM overlay_records WHERE overlay_id = 'outreach' AND owner_key = ${db.backend === 'postgres' ? '$1' : '?'}
+    )
+    SELECT COUNT(*) FILTER (WHERE record_type='audience') AS audiences,
+      COUNT(*) FILTER (WHERE record_type='candidate') AS candidates,
+      COUNT(*) FILTER (WHERE record_type='prospect') AS prospects,
+      COUNT(*) FILTER (WHERE record_type='template') AS templates,
+      COUNT(*) FILTER (WHERE record_type='message') AS messages,
+      COUNT(*) FILTER (WHERE record_type='annotation') AS annotations,
+      COUNT(*) FILTER (WHERE record_type='prospect' AND status='pending') AS pending,
+      COUNT(*) FILTER (WHERE record_type='prospect' AND status='rejected') AS rejected,
+      COUNT(*) FILTER (WHERE record_type='prospect' AND status='qualified') AS qualified,
+      COUNT(DISTINCT slug) FILTER (WHERE record_type='entity' AND page_type='organizations') AS organizations,
+      COUNT(DISTINCT slug) FILTER (WHERE record_type IN ('prospect','message') OR (record_type='entity' AND page_type='people')) AS people
+    FROM records`;
+  const row = db.backend === 'postgres' ? (await db.query(sql, [owner])).rows[0] : db.raw.prepare(sql).get(owner);
+  const { pending, rejected, qualified, ...counts } = Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Number(value)]));
+  return {
+    brain: { brain_id: config.brainId, brain_name: config.brainName }, overlay: outreachOverlay,
+    entity_schema: OUTREACH_ENTITY_SCHEMA, candidate_schema: OUTREACH_CANDIDATE_SCHEMA,
+    counts, summary: { audiences: counts.audiences, pending, qualified, rejected },
+  };
+}
+
+export async function outreachAudienceMembers(db, {actor = null, audienceId, limit = 25, cursor = 0}) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(cursor) || cursor < 0) {
+    throw problem('Choose a limit from 1 to 100 and a nonnegative cursor.', 400);
+  }
+  const ownerKey = outreachOwnerKey(actor);
+  const audience = await get(db, ownerKey, 'audience', identifier(audienceId));
+  if (!audience) throw problem('Audience not found.', 404);
+  const rows = await listOverlayRecords(db, {
+    ownerKey, overlayId: OUTREACH_OVERLAY_ID, recordType: 'prospect', audienceId: audience.scope_key, limit: limit + 1, cursor,
+  });
+  const members = rows.slice(0, limit).map(response);
+  const pages = await getPagesBySlugs(db, members.map(row => row.page_slug));
+  const people = new Map(pages.filter(isPerson).map(({slug, title, summary}) => [slug, {slug, title, summary}]));
+  return {
+    audience_id: audience.scope_key, next_cursor: rows.length > limit ? cursor + limit : null,
+    members: members.map(row => ({...row, person: people.get(row.page_slug) || null})),
+  };
+}
+
+function byField(rows, field) {
+  const index = new Map();
+  for (const row of rows) {
+    if (!index.has(row[field])) index.set(row[field], []);
+    index.get(row[field]).push(row);
+  }
+  return index;
+}
+
 export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   const owner = outreachOwnerKey(actor);
   const [audienceRecords, prospectRecords, templateRecords, messageRecords, annotationRecords, entityRecords, affiliationRecords] = await Promise.all([
@@ -45,7 +105,11 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   for (let offset = 0; offset < slugs.length; offset += 500) {
     pages.push(...await getPagesBySlugs(db, slugs.slice(offset, offset + 500)));
   }
-  const contacts = new Map(pages.filter(isPerson).map(page => [page.slug, outreachContactChannels(page, prospectRecords.filter(record => record.data.page_slug === page.slug).map(record => record.data), messageRecords.filter(record => record.data.page_slug === page.slug).map(record => record.data))]));
+  const prospectsBySlug = byField(prospectRecords.map(row => row.data), 'page_slug');
+  const messagesBySlug = byField(messageRecords.map(row => row.data), 'page_slug');
+  const contacts = new Map(pages.filter(isPerson).map(page => [page.slug,
+    outreachContactChannels(page, prospectsBySlug.get(page.slug) || [], messagesBySlug.get(page.slug) || []),
+  ]));
   const pageMap = new Map(pages.filter(isPerson).map((page) => [page.slug, page]));
   const prospects = prospectRecords.map((record) => {
     const row = response(record);
@@ -89,7 +153,7 @@ export async function buildOutreachPayload(config, db, { actor = null } = {}) {
   return {
     candidates,
     candidate_schema: OUTREACH_CANDIDATE_SCHEMA,
-    overlay: { id: OUTREACH_OVERLAY_ID, name: 'Outreach', schema_version: 6 },
+    overlay: outreachOverlay,
     ...directory,
     entity_schema: OUTREACH_ENTITY_SCHEMA,
     affiliations,
@@ -378,10 +442,15 @@ function outreachDirectory(pages, entityRecords, prospects, messages, affiliatio
     return isPerson(page) || isOrganization(page) ? { slug, title: page.title, summary: page.summary || '', ...(isPerson(page) ? { contact_channels: contacts.get(slug) || [] } : {}) } : null;
   };
   const active = affiliations.filter(row => row.status === 'active');
+  const byPerson = byField(active, 'person_slug');
+  const byOrganization = byField(active, 'organization_slug');
+  const prospectsBySlug = byField(prospects, 'page_slug');
+  const messagesBySlug = byField(messages, 'page_slug');
   const personRows = [...members.values()].filter(row => row.page_type === 'people').map(row => {
-    const links = active.filter(link => link.person_slug === row.page_slug);
-    const matches = prospects.filter(prospect => prospect.page_slug === row.page_slug);
-    const history = messages.filter(message => message.page_slug === row.page_slug && message.status === 'sent');
+    const links = byPerson.get(row.page_slug) || [];
+    const matches = prospectsBySlug.get(row.page_slug) || [];
+    const personalMessages = messagesBySlug.get(row.page_slug) || [];
+    const history = personalMessages.filter(message => message.status === 'sent');
     const checked = history.filter(message => message.last_checked_at).sort((a, b) => b.last_checked_at.localeCompare(a.last_checked_at));
     const due = history.filter(message => message.response_status !== 'replied' && message.next_check_at).map(message => message.next_check_at).sort();
     return {
@@ -391,16 +460,16 @@ function outreachDirectory(pages, entityRecords, prospects, messages, affiliatio
       response_notes: checked[0]?.reviews?.at(-1)?.notes || '', ...row, page: brief(row.page_slug), contact_channels: contacts.get(row.page_slug) || [], organization_slugs: links.map(link => link.organization_slug),
       organizations: links.map(link => ({ ...(brief(link.organization_slug) || { slug: link.organization_slug, title: 'Organization unavailable', summary: '' }), role: link.role, source_url: link.source_url })),
       audiences: [...new Map(matches.map(prospect => [prospect.audience_id, { id: prospect.audience_id, name: prospect.audience_name }])).values()],
-      prospect_count: matches.length, message_count: messages.filter(message => message.page_slug === row.page_slug).length,
+      prospect_count: matches.length, message_count: personalMessages.length,
     };
   });
   const organizations = [...members.values()].filter(row => row.page_type === 'organizations').map(row => {
-    const links = active.filter(link => link.organization_slug === row.page_slug);
+    const links = byOrganization.get(row.page_slug) || [];
     const people = links.map(link => ({ page_slug: link.person_slug, page: brief(link.person_slug), role: link.role, source_url: link.source_url }));
-    const personSlugs = new Set(people.map(person => person.page_slug));
+    const personSlugs = [...new Set(people.map(person => person.page_slug))];
     return { ...row, audience_memberships: memberships.get(row.page_slug) || [], status: row.status || 'pending', review_note: row.review_note || '', reviewed_at: row.reviewed_at || null, page: brief(row.page_slug), people, people_count: people.length,
-      prospect_count: prospects.filter(prospect => personSlugs.has(prospect.page_slug)).length,
-      message_count: messages.filter(message => personSlugs.has(message.page_slug)).length };
+      prospect_count: personSlugs.reduce((n, slug) => n + (prospectsBySlug.get(slug)?.length || 0), 0),
+      message_count: personSlugs.reduce((n, slug) => n + (messagesBySlug.get(slug)?.length || 0), 0) };
   });
   const byName = (a, b) => (a.page?.title || a.page_slug).localeCompare(b.page?.title || b.page_slug);
   return { people: personRows.sort(byName), organizations: organizations.sort(byName) };

@@ -3,6 +3,8 @@ import { getOutreachContext } from './outreach-context.js';
 import { getPagesBySlugs, listPages } from '../db.js';
 import {
   buildOutreachPayload,
+  outreachAudienceMembers,
+  outreachSummary,
   createOutreachAudience,
   updateOutreachAudience,
   addOutreachProspect,
@@ -50,6 +52,14 @@ const mutations = {
 
 export async function handleOutreachRequest(config, db, req, url, { actor = null, readJsonRequest } = {}) {
   const route = url.pathname.slice('/api/overlays/outreach'.length);
+  if (route === '/summary' || route === '/audience-members') {
+    if (req.method !== 'GET') throw httpError(405, 'Outreach reads require GET.');
+    if (route === '/summary') return outreachSummary(config, db, {actor});
+    return outreachAudienceMembers(db, {
+      actor, audienceId: url.searchParams.get('audience_id'),
+      limit: Number(url.searchParams.get('limit') ?? 25), cursor: Number(url.searchParams.get('cursor') ?? 0),
+    });
+  }
   if (route === '/context') {
     if (req.method !== 'GET') throw httpError(405, 'Context reads require GET.');
     return getOutreachContext(db, { page_slug: url.searchParams.get('page_slug'), actor });

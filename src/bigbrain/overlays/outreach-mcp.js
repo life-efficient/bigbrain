@@ -20,8 +20,7 @@ const operations = [];
 function read(action, description, schema, run) { operations.push({ action, description, schema, run, read: true }); }
 function write(action, description, schema, run) { operations.push({ action, description, schema, run }); }
 read('get', 'Read authenticated Brain Outreach configuration, schema and queue counts. Use paginated list and ready/due tools for records. Does not run discovery, send or check external conversations.', object({}), async (config, db, args, options) => {
-  const p = await outreach.buildOutreachPayload(config, db, options);
-  return { brain: p.brain, overlay: p.overlay, entity_schema: p.entity_schema, candidate_schema: p.candidate_schema, summary: p.summary, counts: Object.fromEntries(['audiences', 'candidates', 'organizations', 'people', 'prospects', 'templates', 'messages', 'annotations'].map(key => [key, p[key]?.length || 0])) };
+  return outreach.outreachSummary(config, db, options);
 });
 for (const key of ['audiences', 'candidates', 'organizations', 'people', 'prospects', 'templates', 'messages', 'annotations']) {
   read(`${key}/list`, `List owner-scoped Outreach ${key} with filters and pagination. Canonical people and organization facts are hydrated from Brain pages; state is in the overlay. Follow next_cursor for full coverage.`, object({ ...(segmentableLists.has(key) ? segmentListFields : listFields), ...(key === 'candidates' ? { kind: { type: 'string', enum: ['people', 'organizations'] } } : {}), ...(key === 'messages' ? { channel, approval_status: { type: 'string', enum: ['pending', 'approved'] }, response_status: { type: 'string', enum: ['unchecked', 'replied', 'no_reply'] } } : {}) }), async (config, db, args, options) => {

@@ -16,7 +16,7 @@ export async function getOutreachContext(db, { page_slug, actor = null, limit = 
   const ownerKey = actor?.email ? `member:${String(actor.email).trim().toLowerCase()}` : 'local';
   const [outgoing, incoming, messageRecords, prospectRecords] = await Promise.all([
     getOutgoingLinks(db, slug), getBacklinks(db, slug),
-    allRecords(db, ownerKey, 'message'), allRecords(db, ownerKey, 'prospect'),
+    allRecords(db, ownerKey, 'message', slug), allRecords(db, ownerKey, 'prospect', slug),
   ]);
   const directions = new Map();
   for (const link of outgoing) if (link.is_resolved) directions.set(link.to_slug, 'outgoing_link');
@@ -75,10 +75,10 @@ function source(page, relationship) {
 function visibleText(value) { return String(value || '').replace(/<!--[\s\S]*?(?:-->|$)/g, ''); }
 
 function pick(data, keys) { return Object.fromEntries(keys.filter(key => data[key] !== undefined).map(key => [key, data[key]])); }
-async function allRecords(db, ownerKey, recordType) {
+async function allRecords(db, ownerKey, recordType, pageSlug) {
   const records = [];
   for (let cursor = 0; ; cursor += 500) {
-    const batch = await listOverlayRecords(db, { ownerKey, overlayId: 'outreach', recordType, cursor, limit: 500 });
+    const batch = await listOverlayRecords(db, { ownerKey, overlayId: 'outreach', recordType, pageSlug, cursor, limit: 500 });
     records.push(...batch);
     if (batch.length < 500) return records;
   }
