@@ -203,6 +203,18 @@ export async function searchBrain({
       warnings.push(semanticSkipWarning(semanticOutcome.value.skippedReason));
     }
   }
+  // Natural-language questions often contain a word absent from every page.
+  // Only broaden an empty search. Keep names and single-word hits strict.
+  if (lexicalEnabled && !lexicalLists.length && !semanticLists.some(rows => rows.length)) {
+    const partial = partialKeywordQuery(query);
+    if (partial) {
+      const matches = await lexicalSearch(db, partial, innerLimit);
+      if (matches.length) {
+        lexicalLists.push(matches);
+        warnings.push('No complete keyword match. Partial matches contain at least two query terms. Verify the evidence before answering.');
+      }
+    }
+  }
   const intentWeights = weightsForIntent(intent, modeBundle);
   let fused = fuseRankedLists(
     [
@@ -1124,6 +1136,13 @@ function cosineSimilarity(left, right) {
   }
   if (!leftNorm || !rightNorm) return 0;
   return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
+}
+
+function partialKeywordQuery(query) {
+  const terms = [...new Set(safeFtsQuery(query).split(' ').filter(Boolean))];
+  if (terms.length < 3 || terms.length > 10) return '';
+  // Both FTS5 and websearch_to_tsquery treat adjacent words as AND.
+  return terms.flatMap((term, i) => terms.slice(i + 1).map(other => term + ' ' + other)).join(' OR ');
 }
 
 function safeFtsQuery(value) {

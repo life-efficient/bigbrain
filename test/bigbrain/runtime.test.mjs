@@ -2242,3 +2242,23 @@ test('semantic and keyword search return verifiable passages from oversized inde
     assert.ok(Buffer.byteLength(context) <= config.searchContextMaxBytes);
   }
 });
+
+test('empty offline searches broaden to two terms with an evidence warning, while exact results stay strict', async t => {
+  const fixture = await createFixture('bigbrain-partial-keywords-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  await writeMarkdown(fixture.brainHome, 'projects/north.md', '# North\nCobalt bicycle workshop');
+  await writeMarkdown(fixture.brainHome, 'projects/south.md', '# South\nCobalt studio');
+  const config = await loadConfig({ configPath: fixture.configPath });
+  await syncBrain({ config, apiKey: null });
+  const db = await openDatabase(config);
+  t.after(() => db.close());
+  const search = query => searchBrain({ db, config, apiKey: null, query });
+  const partial = await search('Where is the cobalt bicycle repair?');
+  assert.deepEqual(partial.lexical.map(r => r.slug), ['projects/north']);
+  assert.match(partial.warnings.join(' '), /Partial matches/);
+  assert.match(partial.retrieval_context.context, /Cobalt bicycle workshop/);
+  const strict = await search('cobalt bicycle workshop');
+  assert.doesNotMatch(strict.warnings.join(' '), /Partial matches/);
+  assert.equal((await search('cobalt telescope')).lexical.length, 0);
+  assert.equal((await search('cobalt telescope nebula')).lexical.length, 0);
+});
