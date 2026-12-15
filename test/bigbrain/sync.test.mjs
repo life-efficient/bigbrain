@@ -1338,3 +1338,40 @@ test('a second request failure on a long page preserves the first batch across r
   assert.deepEqual(batches[2], batches[1]);
   assert.equal(batches.length, 3);
 });
+
+test('cached SQLite vectors track edits, deletes, same-input replacement and database isolation', async t => {
+  const { iterateSqliteEmbeddings, warmSqliteVectors } = await import('../../src/bigbrain/db.js');
+  const make = async vector => {
+    const fixture = await createFixture('bigbrain-vector-cache-');
+    t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+    const config = await loadConfig({ configPath: fixture.configPath });
+    await writeMarkdown(fixture.brainHome, 'people/alice.md', '# Alice\nShared text');
+    await syncBrain({ config, apiKey: 'fixture', embedder: async inputs => inputs.map(() => vector) });
+    return config;
+  };
+  const a = await make([1, 0]);
+  const b = await make([0, 1]);
+  const first = async config => {
+    const db = await openDatabase(config, { readOnly: true });
+    try {
+      return [...iterateSqliteEmbeddings(db, config.openaiEmbeddingModel)][0]?.vector;
+    } finally { db.close(); }
+  };
+  await warmSqliteVectors(a, new AbortController().signal);
+  const original = await first(a);
+  assert.deepEqual([...original], [1, 0]);
+  assert.equal(await first(a), original);
+  assert.deepEqual([...await first(b)], [0, 1]);
+  assert.deepEqual([...await first(a)], [1, 0]);
+  const writer = await openDatabase(a);
+  try {
+    writer.raw.exec("UPDATE embeddings SET embedding_json='[0,-1]'");
+    assert.deepEqual([...await first(a)], [0, -1]);
+    writer.raw.exec("UPDATE pages SET content_hash='new'");
+    assert.equal(await first(a), undefined);
+    writer.raw.exec("UPDATE embeddings SET source_revision='new'");
+    assert.deepEqual([...await first(a)], [0, -1]);
+    writer.raw.exec('DELETE FROM embeddings');
+    assert.equal(await first(a), undefined);
+  } finally { writer.close(); }
+});

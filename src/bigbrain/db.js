@@ -1500,6 +1500,22 @@ export async function hasSearchablePageEmbeddings(db, model) {
     AND e.embedding_model = ? LIMIT 1`).get(model));
 }
 
+// Give incoming requests a chance to run while the service prepares the
+// local index. The read snapshot has its own connection, closed on shutdown.
+export async function warmSqliteVectors(config, signal) {
+  const db = await openDatabase(config, { readOnly: true });
+  try {
+    const { primeVectors } = vectorReader(db.raw, config.openaiEmbeddingModel, currentEmbeddings);
+    let n = 0;
+    for (const _ of primeVectors()) {
+      if (signal.aborted) break;
+      if (++n % 64 === 0) await yieldToEventLoop();
+    }
+  } finally {
+    db.close();
+  }
+}
+
 export function* iterateSqliteEmbeddings(db, model) {
   const raw = unwrapSqlite(db);
   // Read-only callers can still inspect a database before its next migration.
@@ -1510,12 +1526,13 @@ export function* iterateSqliteEmbeddings(db, model) {
     }
     return;
   }
-  const vector = vectorReader(raw, model);
+  const { decode, primeVectors } = vectorReader(raw, model, currentEmbeddings);
+  for (const _ of primeVectors()) { /* synchronous first read outside the service */ }
   const scan = raw.prepare(`SELECT e.id, e.source_id, e.embedding_key, e.embedding_kind,
     e.source_revision, e.input_hash, e.vector_version
     ${currentEmbeddings} AND e.embedding_model = ? ORDER BY e.source_id, e.embedding_key`);
   for (const row of scan.iterate(model)) {
-    row.vector = vector(row);
+    row.vector = decode(row);
     yield row;
   }
 }

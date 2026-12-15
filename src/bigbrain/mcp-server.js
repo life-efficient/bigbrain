@@ -45,6 +45,7 @@ import {
   listSharedGroups,
   closePostgresPools,
   openDatabase,
+  warmSqliteVectors,
   pruneMcpAuditLog,
   upsertSharedGroup,
   upsertPageProvenance,
@@ -330,6 +331,12 @@ export async function startMcpServer({
     });
   });
 
+  const warmup = new AbortController();
+  const warming = process.env.OPENAI_API_KEY && config.storageBackend === 'sqlite'
+    ? warmSqliteVectors(config, warmup.signal).catch(() => {
+      console.error('BigBrain could not warm local vectors. Search will retry on demand.');
+    })
+    : null;
   const address = server.address();
   const resolvedPort = typeof address === 'object' && address ? address.port : port;
   const displayHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
@@ -341,6 +348,7 @@ export async function startMcpServer({
     server,
     url: `${localOrigin}/mcp`,
     close: () => new Promise((resolve, reject) => {
+      warmup.abort();
       if (syncTimer) clearInterval(syncTimer);
       if (gitBackupTimer) clearInterval(gitBackupTimer);
       server.close(async (error) => {
@@ -349,6 +357,7 @@ export async function startMcpServer({
           return;
         }
         try {
+          await warming;
           await memberDb?.close?.();
           await closePostgresPools();
           resolve();
