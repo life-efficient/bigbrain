@@ -613,6 +613,20 @@ async function handleMigrate(args, global) {
 
 async function handleDb(args, global) {
   const subcommand = args[0];
+  if (subcommand === 'export-state' || subcommand === 'import-state') {
+    const file = requireFirstArg(args.slice(1), 'Provide a workflow bundle path.');
+    const importing = subcommand === 'import-state';
+    if (file.startsWith('--') || args.length > (importing ? 3 : 2) || (args[2] && !['--apply', '--dry-run'].includes(args[2]))) {
+      throw new Error('Use db export-state FILE or db import-state FILE [--dry-run|--apply].');
+    }
+    const config = await loadRuntimeConfig(global);
+    const { exportWorkflowState, importWorkflowState } = await import('./workflow-state.js');
+    const result = importing
+      ? await importWorkflowState(config, file, {apply: args[2] === '--apply'})
+      : await exportWorkflowState(config, file);
+    output(global, result, JSON.stringify(result, null, 2));
+    return;
+  }
   if (subcommand === 'doctor') {
     const config = await loadRuntimeConfig(global);
     const report = await dbDoctor(config);
@@ -630,7 +644,7 @@ async function handleDb(args, global) {
     output(global, report, dryRun ? JSON.stringify(report, null, 2) : `Migrated ${report.pages} page(s), ${report.links} link(s), and ${report.embeddings} embedding record(s) to Postgres.`);
     return;
   }
-  throw new Error('db requires "doctor" or "migrate sqlite-to-postgres".');
+  throw new Error('db requires doctor, export-state, import-state or migrate sqlite-to-postgres.');
 }
 
 async function handleSchema(global) {
@@ -1062,6 +1076,8 @@ Commands:
   migrate <source-dir>
   migrate timeline [--dry-run|--apply] [--limit N] [--path SLUG] [--type TYPE]
   db doctor
+  db export-state <file>
+  db import-state <file> [--dry-run|--apply]
   db migrate sqlite-to-postgres [--dry-run|--replace TOKEN]
   schema
   file <path-or-description>

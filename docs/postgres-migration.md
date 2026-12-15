@@ -46,9 +46,10 @@ For an existing device-managed BigBrain:
 1. Keep the config on `storage_backend: "sqlite"`.
 2. Add `"database_url_env": "DATABASE_URL"` to the config.
 3. Set `DATABASE_URL` to the target Postgres database.
-4. Run:
+4. Stop writers, back up both databases and the Brain home, and inspect the inventory before moving to an empty target.
 
 ```sh
+bigbrain --config /path/to/config.json db migrate sqlite-to-postgres --dry-run
 bigbrain --config /path/to/config.json db migrate sqlite-to-postgres
 ```
 
@@ -60,8 +61,40 @@ bigbrain --config /path/to/config.json db doctor
 bigbrain --config /path/to/config.json sync --json
 ```
 
-The migration copies pages, links, sources, embeddings, and health findings.
-Markdown remains canonical; the database is runtime/index state.
+The index transfer includes indexed pages, links, sources, embeddings, health
+findings, page provenance, activity, Git status and audit records. The dry run
+initializes the destination schema if needed. A populated target blocks the
+transfer. To intentionally replace the listed records, including the destination
+audit history, review both inventories and pass `--replace TOKEN` with the
+replacement token from the dry run. A change to the target inventory invalidates
+the token. Use a separate workflow bundle for the records described below.
+
+## Moving workflow state between SQLite and PostgreSQL
+
+Stop writers on both sides. Export from the source before changing its configuration.
+Use a new private filename outside the Brain home. Treat the bundle as sensitive,
+including member details, access rights, sharing rules and private overlay data.
+Only restore trusted bundles. Checksums detect corruption and do not authenticate
+the author.
+
+```sh
+bigbrain --config /source/config.json db export-state /private/backup/workflow.json
+bigbrain --config /target/config.json sync --json
+bigbrain --config /target/config.json db import-state /private/backup/workflow.json --dry-run
+bigbrain --config /target/config.json db import-state /private/backup/workflow.json --apply
+```
+
+Use an isolated target with the same Brain ID. Restore Markdown and raw attachments
+before sync. The target needs empty workflow tables apart from built-in roles.
+Import defaults to a preview. Applying verifies each table before committing.
+Check the restored access rules and public groups before serving traffic.
+
+The bundle includes custom roles and path permissions, membership, shared groups
+and their ordered pages, overlay records, automation cursors and task write
+receipts. It excludes the index transfer described above, OAuth grants, service
+credentials, device event inboxes and provider ledgers. Keep separate backups
+of those stores and reconnect authentication on the target. For a full
+PostgreSQL backup that preserves audit history, use the database backup below.
 
 ## Bundled Postgres To Supabase
 

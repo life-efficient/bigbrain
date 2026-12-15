@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { getSharedGroup, openDatabase, upsertSharedGroup } from '../../src/bigbrain/db.js';
-
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { getSharedGroup, openDatabase, upsertSharedGroup } from '../../src/bigbrain/db.js';
+import { exportWorkflowState, importWorkflowState } from '../../src/bigbrain/workflow-state.js';
 import { EventInboxStore, EventRegistryStore } from '../../src/bigbrain/inbound-events.js';
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bigbrain-recovery-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  return { root, sqlitePath: path.join(root, 'data.sqlite'), brainId: 'brain_fixture' };
+  const brainDir = path.join(root, 'brain');
+  await fs.mkdir(brainDir);
+  return { root, brainDir, sqlitePath: path.join(root, 'data.sqlite'), brainId: 'brain_fixture' };
 }
 
 test('failed group replacement restores header, visibility and ordered members', async t => {
@@ -93,5 +95,54 @@ test('timeline migration rejects conflicting flags in either order before openin
       { env: {HOME: root}, encoding: 'utf8' });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Choose either --dry-run or --apply/);
+  }
+});
+
+test('workflow bundle is private, identity-bound, verified and restores atomically', async t => {
+  const source = await fixture(t);
+  const target = await fixture(t);
+  const file = path.join(source.root, 'workflow.json');
+  const db = await openDatabase(source);
+  const destination = await openDatabase(target);
+  try {
+    const page = `INSERT INTO pages (slug,path,type,title,frontmatter_json,compiled_truth,timeline,
+      body_markdown,body_text,content_hash,updated_at,last_indexed_at)
+      VALUES ('people/example','people/example.md','people','Example','{}','','','','','','','')`;
+    db.raw.exec(page);
+    await upsertSharedGroup(db, {slug: 'group', title: 'Team', pages: ['people/example']});
+    db.raw.exec(`
+      INSERT INTO roles VALUES ('team','Team','',0,'{"read":true}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      INSERT INTO role_path_permissions VALUES ('team','people',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      INSERT INTO members (email,name,person_slug,role,created_at,updated_at) VALUES ('x@example.test','X','people/example','team',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      INSERT INTO overlay_records VALUES ('local','outreach','record','id','{"z":1,"a":2}',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      INSERT INTO automation_state VALUES ('feed',NULL,NULL,NULL,'{"offset":3}');
+      CREATE TABLE task_write_receipts (operation_key TEXT PRIMARY KEY, receipt_json TEXT NOT NULL);
+      INSERT INTO task_write_receipts VALUES ('key','{"status":"prepared"}');
+      CREATE TABLE mcp_oauth_tokens (token TEXT);
+      INSERT INTO mcp_oauth_tokens VALUES ('secret_token');
+    `);
+    await assert.rejects(exportWorkflowState(source, path.join(source.brainDir, 'backup.json')), /outside/);
+    const manifest = await exportWorkflowState(source, file);
+    assert.equal((await fs.stat(file)).mode & 0o077, 0);
+    await assert.rejects(exportWorkflowState(source, file), {code: 'EEXIST'});
+    const bundle = await fs.readFile(file, 'utf8');
+    assert.doesNotMatch(bundle, /secret_token/);
+    await assert.rejects(importWorkflowState({...target, brainId: 'elsewhere'}, file), /Brain ID/);
+    await fs.writeFile(file, bundle.replace('x@example.test', 'y@example.test'));
+    await assert.rejects(importWorkflowState(target, file), /checksum/);
+    await fs.writeFile(file, bundle);
+    await assert.rejects(importWorkflowState(target, file, {apply:true}), /Missing shared/);
+    destination.raw.exec(page);
+    assert.equal((await importWorkflowState(target, file)).mode, 'dry-run');
+    destination.raw.exec("CREATE TRIGGER inject BEFORE INSERT ON overlay_records BEGIN SELECT RAISE(ABORT, 'injected'); END");
+    await assert.rejects(importWorkflowState(target, file, {apply:true}), /injected/);
+    assert.equal(destination.raw.prepare('SELECT count(*) AS n FROM members').get().n, 0);
+    destination.raw.exec('DROP TRIGGER inject');
+    assert.equal((await importWorkflowState(target, file, {apply:true})).mode, 'restored');
+    assert.deepEqual((await exportWorkflowState(target, path.join(target.root, 'roundtrip.json'))).tables, manifest.tables);
+    await assert.rejects(importWorkflowState(target, file, {apply:true}), /Occupied/);
+  } finally {
+    db.close();
+    destination.close();
   }
 });
