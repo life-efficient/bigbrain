@@ -2214,6 +2214,7 @@ function renderAppHtml({ assetVersion = '', devVersionPath = '/__bigbrain/dev-ve
       .recents-source-pill:hover { border-color: color-mix(in srgb, var(--source-accent) 55%, var(--line)); color: var(--ink); }
       .recents-source-pill.active { border-color: color-mix(in srgb, var(--source-accent) 40%, var(--line)); background: color-mix(in srgb, var(--source-accent) 8%, var(--surface)); color: var(--ink); }
       .recents-source-pill:not(.active) .recents-source-pill-icon { opacity: 0.45; }
+      .recents-source-pill:focus-visible, .recents-source-toggle-all:focus-visible { background: var(--ink); color: var(--bg); }
       .recents-source-pill.empty { opacity: 0.68; }
       .recents-source-pill.empty:hover, .recents-source-pill.empty:focus-visible { opacity: 1; }
       .recents-source-pill-icon { width: 14px; height: 14px; flex: 0 0 auto; display: grid; place-items: center; }

@@ -106,8 +106,9 @@ test('dashboard header exposes local page search beside the view controls', asyn
     fs.readFile(new URL('../../src/dashboard-client/main.jsx', import.meta.url), 'utf8'),
   ]);
   assert.match(clientSource, /<DashboardSearch nodes=\{searchableNodes\} onSelectPage=\{focusGraphNode\} \/>/);
-  assert.match(clientSource, /const focusGraphNode = useEffectEvent\([\s\S]*setView\('graph'\)[\s\S]*handleGraphNodeSelect\(slug\)/);
+  assert.match(clientSource, /const focusGraphNode = useEffectEvent\([\s\S]*handleGraphNodeSelect\(slug\)/);
+  assert.match(clientSource, /const handleGraphNodeSelect = useEffectEvent[\s\S]*navigate\(\{ view: 'graph', slug, focus: true/);
   assert.match(clientSource, /function searchGraphNodes\(nodes, query, limit = 8\)/);
-  assert.match(clientSource, /placeholder="Search pages"/);
+  assert.match(clientSource, /type="search"[\s\S]*aria-label="Search"/);
   assert.match(dashboardSource, /\.dashboard-search-form \{[^}]*border-radius: 999px/);
 });

@@ -80,6 +80,7 @@ export function OverlaysController({
 
   useEffect(() => {
     function handleShortcut(event) {
+      if (document.querySelector('[role="dialog"], [role="listbox"], [role="menu"]')) return;
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.isComposing) return;
       if (isTypingTarget(event.target)) return;
 

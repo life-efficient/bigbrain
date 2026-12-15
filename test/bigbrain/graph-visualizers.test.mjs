@@ -89,7 +89,7 @@ test('responsive graph visualizers do not paint letterboxed viewBox backdrops', 
   }
 });
 
-test('focused network canonicalizes cyclical lineage and keeps only upstream edges', () => {
+test('focused network canonicalizes cyclical lineage and preserves distinct edge directions', () => {
   const graph = {
     nodes: [
       { slug: 'people/focus', title: 'Focus' },
@@ -123,10 +123,11 @@ test('focused network canonicalizes cyclical lineage and keeps only upstream edg
     'projects/cpu',
     'projects/gpu',
   ]);
-  assert.equal(network.edges.some((edge) => edge.source === 'people/focus'), false);
+  assert.equal(network.edges.find((edge) => edge.source === 'people/focus')?.lineage_event, true);
   assert.deepEqual(network.edges.map((edge) => `${edge.source}:${edge.target}`).sort(), [
     'concepts/shared:projects/cpu',
     'concepts/shared:projects/gpu',
+    'people/focus:projects/gpu',
     'projects/cpu:people/focus',
     'projects/gpu:people/focus',
   ]);
@@ -684,8 +685,9 @@ test('graph label and node controls remain available in the graph style menu', a
   assert.match(main, /FOCUSED_VIEW_MODES = \['network', 'timeline', 'subgraph'\]/);
   assert.match(main, /focusedViewMode === 'subgraph'/);
   const focusedSubgraphRender = main.match(/focusedViewMode === 'subgraph' \? \([\s\S]*?\/\>\s*\)\s*:\s*\(/)?.[0] || '';
-  assert.match(focusedSubgraphRender, /labelStyle=\{labelStyle\}/);
-  assert.match(main, /key="full-graph"[\s\S]*?labelStyle=\{labelStyle\}/);
+  assert.match(main, /effectiveLabelStyle = focusSlug \? labelStyle : 'off'/);
+  assert.match(focusedSubgraphRender, /labelStyle=\{effectiveLabelStyle\}/);
+  assert.match(main, /key="full-graph"[\s\S]*?labelStyle=\{effectiveLabelStyle\}/);
   assert.match(main, /if \(focusSlug && focusedViewMode === 'subgraph'\) setLabelStyle\('all'\)/);
   assert.match(main, /else if \(!focusSlug && wasFocusedRef\.current\) setLabelStyle\('off'\)/);
   assert.match(focusedSubgraphRender, /activeSlug=\{activeSlug\}/);
@@ -702,7 +704,7 @@ test('graph label and node controls remain available in the graph style menu', a
   assert.match(main, /nextFocusedViewMode/);
   assert.match(main, /graph-wrap-focused/);
   assert.match(main, /event\.key\.toLowerCase\(\) !== 't'/);
-  assert.match(main, /target\?\.closest\('\.sidecar-panel, \.page-image-lightbox-overlay, \.graph-wrap, \.graph-focus-banner, \.graph-footer, \.recents-panel'\)/);
+  assert.match(main, /function handleFocusedViewKeyDown[\s\S]*?document\.querySelector\('\[role="dialog"\]/);
   assert.match(main, /key="focused-subgraph"/);
   assert.doesNotMatch(main, /key=\{`focused-subgraph:\$\{focusSlug\}`\}/);
   assert.match(main, /if \(walking\) return undefined;/);
@@ -715,8 +717,7 @@ test('graph label and node controls remain available in the graph style menu', a
   assert.match(focusedData, /focus_branch/);
   assert.match(focusedData, /incomingByTarget/);
   assert.match(focusedData, /network_at: lineageAt \|\| sourceNode\?\.created_at/);
-  assert.match(focusedData, /sourceHop >= targetHop/);
-  assert.match(main, /closest\('\.sidecar-panel, \.page-image-lightbox-overlay, \.graph-wrap, \.graph-focus-banner, \.graph-footer, \.recents-panel'\)/);
+  assert.match(focusedData, /outgoingBySource/);
   assert.doesNotMatch(focusedViews, /Related pages by update order/);
   assert.match(focusedViews, /NETWORK_HOP_COLUMN_GAP = 320/);
   assert.match(focusedViews, /scroll\.scrollLeft = Math\.max/);

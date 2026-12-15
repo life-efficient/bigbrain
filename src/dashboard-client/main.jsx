@@ -1,3 +1,4 @@
+import * as Dialog from '@radix-ui/react-dialog';
 import React, { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Select } from './components/select.jsx';
@@ -270,6 +271,7 @@ function DashboardSession({ demoMode, setDemoMode }) {
   }, [dashboardBasePath, historyEndKey, demoMode]);
   useEffect(() => {
     function handleHistoryShortcut(event) {
+      if (document.querySelector('[role="dialog"]')) return;
       if (event.defaultPrevented || event.repeat || event.isComposing || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isTypingTarget(event.target)) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
@@ -623,6 +625,7 @@ function DashboardSession({ demoMode, setDemoMode }) {
 
   useEffect(() => {
     function handleKeydown(event) {
+      if (document.querySelector('[role="dialog"], [role="listbox"], [role="menu"]')) return;
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.isComposing) {
         return;
       }
@@ -1196,6 +1199,7 @@ function DashboardSearch({ nodes, onSelectPage }) {
 
   useEffect(() => {
     function focusSearch(event) {
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
       if (event.key !== '/' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
@@ -1630,6 +1634,7 @@ function PageImageCarousel({ images, compact = false, onImageOpen }) {
 function PageImageLightbox({ images, activeIndex, onClose, onIndexChange, onOpenPage }) {
   const items = Array.isArray(images) ? images.filter((image) => image?.url) : [];
   const closeButtonRef = useRef(null);
+  const returnFocusRef = useRef(null);
   const imageViewportRef = useRef(null);
   const imagePanRef = useRef(null);
   const zoomAnchorRef = useRef(null);
@@ -1652,10 +1657,8 @@ function PageImageLightbox({ images, activeIndex, onClose, onIndexChange, onOpen
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    const previouslyFocused = document.activeElement;
     const previousBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    closeButtonRef.current?.focus();
 
     function handleKeyDown(event) {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
@@ -1682,7 +1685,6 @@ function PageImageLightbox({ images, activeIndex, onClose, onIndexChange, onOpen
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = previousBodyOverflow;
-      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) previouslyFocused.focus();
     };
   }, [isOpen, items.length]);
 
@@ -1800,8 +1802,19 @@ function PageImageLightbox({ images, activeIndex, onClose, onIndexChange, onOpen
   }
 
   return (
-    <div
+    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose?.(); }}>
+    <Dialog.Content
       className="page-image-lightbox-overlay"
+      aria-describedby={undefined}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        returnFocusRef.current = document.activeElement;
+        closeButtonRef.current?.focus();
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus();
+      }}
       role="dialog"
       aria-modal="true"
       aria-label={`Image viewer: ${activeLabel}`}
@@ -1811,7 +1824,7 @@ function PageImageLightbox({ images, activeIndex, onClose, onIndexChange, onOpen
     >
       <div className="page-image-lightbox" onClick={(event) => event.stopPropagation()}>
         <div className="page-image-lightbox-head">
-          <span aria-live="polite">Image {safeActiveIndex + 1} of {items.length}</span>
+          <Dialog.Title asChild><span aria-live="polite">Image {safeActiveIndex + 1} of {items.length}</span></Dialog.Title>
           <div className="page-image-lightbox-actions">
             {items.length > 1 ? (
               <button
@@ -1944,7 +1957,8 @@ function PageImageLightbox({ images, activeIndex, onClose, onIndexChange, onOpen
           ) : null}
         </div>
       </div>
-    </div>
+    </Dialog.Content>
+    </Dialog.Root>
   );
 }
 
@@ -4354,7 +4368,7 @@ function buildActivitySeries(buckets) {
 
 const FOCUSED_VIEW_MODES = ['network', 'timeline', 'subgraph'];
 const FOCUSED_VIEW_LABELS = {
-  network: 'Focused network',
+  network: 'Incoming and outgoing links',
   timeline: 'Focused timeline',
   subgraph: 'Focused subgraph',
 };
@@ -4667,6 +4681,7 @@ const GraphPanel = memo(function GraphPanel({
   useEffect(() => {
     if (!focusSlug) return undefined;
     function handleFocusedViewKeyDown(event) {
+      if (document.querySelector('[role="dialog"], [role="listbox"], [role="menu"]')) return;
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return;
       if (event.key.toLowerCase() !== 't') return;
       event.preventDefault();

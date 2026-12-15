@@ -1,3 +1,4 @@
+import { DEAL_STAGES } from '../../src/bigbrain/deal-schema.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dealStage, groupDealsByStage, saveDealStage, stageDropTarget } from '../../src/dashboard-client/overlays/deal-kanban.js';
@@ -5,7 +6,8 @@ const record = { page_slug: 'deals/example', deal_stage: 'qualifying', stage_as_
 
 test('every stage remains a drop target when empty without losing unknown records', () => {
   const columns = groupDealsByStage([{ ...record, deal_stage: 'unrecognized' }], { includeEmpty: true });
-  assert.equal(columns.length, 9);
+  assert.deepEqual(columns.map(column => column.stage), DEAL_STAGES);
+  for (const stage of DEAL_STAGES) assert.equal(stageDropTarget(`stage:${stage}`), stage);
   assert.equal(columns[0].records.length, 1);
   assert.ok(columns.find(c => c.stage === 'closing').records.length === 0);
   assert.equal(stageDropTarget('stage:closing'), 'closing');
