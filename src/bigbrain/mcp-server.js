@@ -711,8 +711,16 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
         await db.close?.();
       }
     }
-    case 'search':
-      return toolJson(await toolSearch(config, args));
+    case 'search': {
+      const search = await toolSearch(config, args);
+      if (args.explain === true) return toolJson(search);
+      // Text-only clients need the evidence before previews and diagnostics.
+      // Keep the full structured response for existing integrations.
+      const { retrieval_context, warnings, fused, mode, intent } = search;
+      const sources = fused.map(({ slug, title, page_id, revision, embedding_key, embedding_kind }) =>
+        ({ slug, title, page_id, revision, embedding_key, embedding_kind }));
+      return toolJson(search, { textValue: { retrieval_context, warnings, fused: sources, mode, intent } });
+    }
     case 'query':
       return toolJson(await toolQuery(config, args));
     case 'pages/query':
@@ -771,6 +779,14 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
       }), { arrayKey: 'pages' });
     case 'read': {
       const page = await readBrainPage({ config, pagePath: args.path });
+      if (args.expected_revision !== undefined && args.expected_revision !== page.revision) {
+        throw new Error('Page changed. Search again.');
+      }
+      if (args.format === 'markdown') {
+        if (args.passage_key !== undefined) throw new Error('Use markdown for the full page or specify a passage key separately.');
+        const { path, slug, title, page_id, revision, markdown } = page;
+        return toolJson(pageWithCanonicalLink({ path, slug, title, page_id, revision, markdown }, config, authConfig));
+      }
       const content = args.passage_key === undefined ? page : readPassage(page, args.passage_key, args.expected_revision);
       return toolJson(pageWithCanonicalLink(content, config, authConfig));
     }
@@ -2269,7 +2285,8 @@ function toolDefinitions(config = null) {
         type: 'object',
         properties: {
           passage_key: { type: 'string', description: 'Optional embedding_key from a search result. Read only that passage with its page identity.' },
-          expected_revision: { type: 'string', description: 'For a passage, require the revision returned by search.' },
+          expected_revision: { type: 'string', description: 'Require the revision returned by search for a passage or full page.' },
+          format: { type: 'string', enum: ['structured', 'markdown'], description: 'Use markdown to get the complete source once, with identity and revision, without duplicate parsed fields.' },
           path: { type: 'string' },
         },
         required: ['path'],
@@ -3891,8 +3908,8 @@ function jsonRpcError(id, code, message) {
   return { jsonrpc: '2.0', id, error: { code, message } };
 }
 
-function toolJson(value, { arrayKey = 'items' } = {}) {
-  const text = JSON.stringify(value, null, 2);
+function toolJson(value, { arrayKey = 'items', textValue = value } = {}) {
+  const text = JSON.stringify(textValue, null, 2);
   const structuredContent = Array.isArray(value) ? { [arrayKey]: value } : value;
   return {
     content: [{ type: 'text', text }],

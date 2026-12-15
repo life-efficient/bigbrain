@@ -9,7 +9,7 @@ export async function embedTexts(texts, model, apiKey) {
     body: JSON.stringify({ model, input: texts }),
     signal: AbortSignal.timeout(60_000),
   }).catch(cause => {
-    throw Object.assign(new Error('OpenAI embedding request unavailable.', { cause }), { stopEmbeddingRun: true });
+    throw Object.assign(new Error('OpenAI embedding unavailable.', { cause }), { stopEmbeddingRun: true });
   });
   if (!response.ok) {
     // Provider bodies can echo credentials or page data. Surface only the

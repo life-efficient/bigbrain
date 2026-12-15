@@ -672,6 +672,12 @@ MCP query retrieval target.
     assert.equal(searched.error, undefined, searched.error?.message);
     assert.match(searched.result.structuredContent.retrieval_context.context, /MCP query retrieval target/);
     assert.equal(searched.result.structuredContent.answer, undefined);
+    const compact = JSON.parse(searched.result.content[0].text);
+    assert.deepEqual(compact.retrieval_context, searched.result.structuredContent.retrieval_context);
+    assert.equal(compact.fused[0].revision, searched.result.structuredContent.fused[0].revision);
+    assert.equal(compact.lexical, undefined);
+    assert.ok(searched.result.structuredContent.lexical.length);
+    assert.equal(searched.result.content[0].text.match(/MCP query retrieval target/g).length, 1);
 
     const queried = await rpc(running.url, 'tools/call', {
       name: 'query',
@@ -3119,7 +3125,16 @@ test('a passage from an oversized semantic result can be read independently at i
   assert.equal(passage.page_id, match.page_id);
   assert.match(passage.text, /Bicycle service/);
   assert.doesNotMatch(JSON.stringify(passage), /Other detail/);
+  const full = () => rpc(running.url, 'tools/call', { name: 'read', arguments: {
+    path: match.slug, format: 'markdown', expected_revision: match.revision,
+  } }, 'secret');
+  const complete = (await full()).result.structuredContent;
+  assert.equal(complete.markdown, await fs.readFile(file, 'utf8'));
+  assert.equal(complete.revision, match.revision);
+  assert.equal(complete.page_id, match.page_id);
+  assert.equal(complete.body, undefined);
   await fs.appendFile(file, 'New revision.\n');
+  assert.match((await full()).error.message, /Page changed/);
   assert.match((await read()).error.message, /Page changed/);
 });
 
