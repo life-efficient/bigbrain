@@ -208,6 +208,49 @@ retrieval, reranking, and query expansion where the selected mode enables them.
 Pass `--no-ai` only when an intentionally lexical, deterministic baseline is
 required. The built-in synthetic fixture remains key-free by default.
 
+### Evaluation protocol
+
+Use synthetic cases for CI and development cases for ranking decisions. Once
+a set has been inspected or scored it becomes regression data. Do not reuse
+the same questions to justify subsequent ranking changes. Hold out entire
+entities and source groups, including paraphrases. Keep private cases and
+reports outside the repository. The public tests use synthetic content.
+
+For a blind comparison, independently prepare a fresh JSONL file alongside
+the earlier `retrieval-*.jsonl` files. Use one question per independent
+`group_id`, an `expected_slug`, a `family`, and a `query`. Add short
+`required_evidence` and `forbidden_evidence` arrays where exact phrases
+are appropriate. Use `required_source_groups` for multi-source questions.
+Human review is still needed to identify paraphrases and related entities
+that have different identifiers. Freeze the file hash, code, score criteria,
+and general versus targeted populations before inspecting results.
+
+```sh
+node scripts/eval-ranking.mjs "$PRIVATE_CASES" "$FROZEN_SHA256" --check
+node scripts/eval-ranking.mjs "$PRIVATE_CASES" "$FROZEN_SHA256" --run
+```
+
+The check requires a clean checkout and the configured local SQLite Brain.
+It rejects missing targets, repeated group IDs, overlapping target or
+supporting sources, and repeated normalized questions. The run embeds each
+question once using the configured provider and alternates policy order on
+one read-only snapshot. It claims a private receipt by file hash before
+scoring. Keep the receipt with the original file. The guard is local to this
+directory and runner. A changed file or a different runner can bypass it.
+
+Report paired first-place wins and losses, top-five and top-ten coverage,
+delivered sources, literal evidence, empty responses and local median time
+separately. The paired timing excludes provider latency and the first case.
+Standard retrieval reports include provider time and p50/p95. A missing
+evidence measurement is unknown. A literal hit in the returned context
+does not establish that a generated answer is accurate or properly qualified.
+Keep targeted results separate from general estimates.
+
+Run `npm test` for the synthetic MCP workflow. It covers budgeted passages,
+full reads, revision changes, retries, offline fallback, reindex recovery,
+and Brain isolation. Set `TEST_DATABASE_URL` to a disposable pgvector
+database and `BIGBRAIN_REQUIRE_POSTGRES=1` to require PostgreSQL coverage.
+
 Baseline replay and mode comparison are available through:
 
 ```bash
@@ -246,8 +289,11 @@ with both stages disabled; `tokenmax` defaults to 25 with both enabled.
 This keeps the broad candidate coverage and avoids paying the reranker latency
 on every normal search. `tokenmax` and the explicit `hybrid-reranked`
 evaluation arm retain reranking for deliberate high-cost or experimental use.
-Normal search also applies the validated `combined` deterministic ranking
-policy: full-title matches for entity queries, canonical-page preference over
+Normal search uses the `contextual` policy. It adds a soft preference for an
+explicitly requested page type and discounts weak semantic matches that also
+have a keyword hit. Explicit raw evidence requests bypass those adjustments.
+The previous `combined` policy handles full-title matches for entity queries,
+canonical-page preference over
 attachments unless raw evidence is requested, and active-task preference for
 current-state queries. Retrieval evaluations can select `baseline` or any
 individual policy with `--ranking-policy`, or compare policies with
