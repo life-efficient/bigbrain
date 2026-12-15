@@ -5,6 +5,7 @@ import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import {
   deletePageIndex,
+  indexedSlugs,
   listPageSlugs,
   openDatabase,
   replaceLinksForPage,
@@ -15,6 +16,7 @@ import {
 import { isAttachmentSidecarPath, isExcludedPath, matchesIncludeGlobs, shouldSkipSystemPath } from './file-selection.js';
 import { isBrainProfileDocument } from './brain-profile.js';
 import { planEmbeddings, generateEmbeddings, commitEmbeddings } from './embedding-index.js';
+import { withDatabaseTransaction } from './database-transaction.js';
 import { withWriterLock } from './content-writer.js';
 import { embedTexts } from './openai.js';
 import { extractLinks, parseMarkdownPage, slugFromPath } from './markdown.js';
@@ -34,9 +36,7 @@ async function indexPages(db, config, changedPaths) {
   const partial = changedPaths !== null;
   const selected = partial ? await selectChangedPaths(config, changedPaths) : null;
   const files = selected ? selected.files : await collectMarkdownFiles(config);
-  const indexed = await listPageSlugs(db);
-  const knownSlugs = new Set(partial ? indexed : []);
-  for (const slug of selected?.slugs ?? []) knownSlugs.delete(slug);
+  const knownSlugs = new Set();
   const pages = [];
   for (const fullPath of files) {
     const slug = slugFromPath(config.brainDir, fullPath);
@@ -52,23 +52,39 @@ async function indexPages(db, config, changedPaths) {
     knownSlugs.add(slug);
     pages.push(parsed);
   }
-  for (const slug of indexed) if (!knownSlugs.has(slug)) await deletePageIndex(db, slug);
-  const searchIndexSnapshot = partial ? null : await snapshotSqliteSearchIndex(db);
-  const linkSnapshot = partial ? null : snapshotSqliteLinks(db);
+  if (partial) {
+    // A one-page change only needs its outgoing destinations and the set of
+    // changed paths. Keep the link edges of unaffected source pages intact.
+    const destinations = new Set(pages.flatMap(page => page.links.map(link => link.toSlug)));
+    for (const slug of selected.slugs) destinations.delete(slug);
+    for (const slug of await indexedSlugs(db, destinations)) knownSlugs.add(slug);
+    const totals = await withDatabaseTransaction(db, async tx => {
+      for (const slug of selected.slugs) {
+        if (!knownSlugs.has(slug)) await deletePageIndex(tx, slug);
+      }
+      for (const page of pages) {
+        await replacePageIndex(tx, page);
+        await replaceLinksForPage(tx, page.slug, page.links, knownSlugs);
+      }
+      for (const slug of selected.slugs) {
+        if (tx.backend === 'postgres') await tx.query('UPDATE links SET is_resolved=$1 WHERE to_slug=$2', [knownSlugs.has(slug), slug]);
+        else tx.raw.prepare('UPDATE links SET is_resolved=? WHERE to_slug=?').run(Number(knownSlugs.has(slug)), slug);
+      }
+      const sql = 'SELECT (SELECT count(*) FROM pages) AS pages, (SELECT count(*) FROM links) AS links';
+      const counts = tx.backend === 'postgres' ? (await tx.query(sql)).rows[0] : tx.raw.prepare(sql).get();
+      return { pages: Number(counts.pages), links: Number(counts.links) };
+    });
+    return { pages, totals };
+  }
+  for (const slug of await listPageSlugs(db)) if (!knownSlugs.has(slug)) await deletePageIndex(db, slug);
+  const searchIndexSnapshot = await snapshotSqliteSearchIndex(db);
+  const linkSnapshot = snapshotSqliteLinks(db);
   for (const [i, page] of pages.entries()) {
     await replacePageIndex(db, page, { searchIndexSnapshot });
     await replaceLinksForPage(db, page.slug, page.links, knownSlugs, { linkSnapshot });
     if (i % 25 === 24) await yieldToEventLoop();
   }
-  for (const slug of selected?.slugs ?? []) {
-    if (db.backend === 'postgres') await db.query('UPDATE links SET is_resolved=$1 WHERE to_slug=$2', [knownSlugs.has(slug), slug]);
-    else db.raw.prepare('UPDATE links SET is_resolved=? WHERE to_slug=?').run(Number(knownSlugs.has(slug)), slug);
-  }
-  const count = 'SELECT count(*) AS total FROM links';
-  const totalLinks = partial
-    ? Number(db.backend === 'postgres' ? (await db.query(count)).rows[0].total : db.raw.prepare(count).get().total)
-    : pages.reduce((sum, page) => sum + page.links.length, 0);
-  return { pages, totals: { pages: knownSlugs.size, links: totalLinks } };
+  return { pages, totals: { pages: pages.length, links: pages.reduce((sum, page) => sum + page.links.length, 0) } };
 }
 
 async function selectChangedPaths(config, paths) {
@@ -156,6 +172,9 @@ async function refreshEmbeddings({ db, config, pages, totals, apiKey, embedder, 
         chunk_count: plan.pending.length,
         error: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      // Do not retain every generated vector until the end of a backfill.
+      for (const row of plan.pending) delete row.vector;
     }
   }
 

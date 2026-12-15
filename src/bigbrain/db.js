@@ -569,6 +569,8 @@ function ensureSqlitePageProvenanceColumns(raw) {
 
 function ensureSqlitePageIndexes(raw) {
   raw.exec('CREATE INDEX IF NOT EXISTS pages_type_slug_idx ON pages (type, slug)');
+  raw.exec('CREATE INDEX IF NOT EXISTS links_from_slug_idx ON links (from_slug)');
+  raw.exec('CREATE INDEX IF NOT EXISTS links_to_slug_idx ON links (to_slug)');
 }
 
 function ensureSqliteEmbeddingSchema(raw) {
@@ -906,6 +908,19 @@ export async function replaceLinksForPage(db, slug, links, knownSlugs, { linkSna
   }
 }
 
+export async function indexedSlugs(db, targets) {
+  const found = new Set();
+  const slugs = [...targets];
+  for (let i = 0; i < slugs.length; i += 500) {
+    const batch = slugs.slice(i, i + 500);
+    const rows = db.backend === 'postgres'
+      ? (await db.query('SELECT slug FROM pages WHERE slug = ANY($1::text[])', [batch])).rows
+      : db.raw.prepare(`SELECT slug FROM pages WHERE slug IN (${batch.map(() => '?').join(',')})`).all(...batch);
+    for (const { slug } of rows) found.add(slug);
+  }
+  return found;
+}
+
 export async function listPageSlugs(db) {
   if (db.backend === 'postgres') {
     return (await db.query('SELECT slug FROM pages ORDER BY slug')).rows.map((row) => row.slug);
@@ -1091,6 +1106,13 @@ export async function getPageRecord(db, slug) {
 
 export async function getPagesBySlugs(db, slugs) {
   if (slugs.length === 0) return [];
+  if (db.backend === 'sqlite' && slugs.length > 500) {
+    const rows = [];
+    for (let index = 0; index < slugs.length; index += 500) {
+      rows.push(...await getPagesBySlugs(db, slugs.slice(index, index + 500)));
+    }
+    return rows;
+  }
   if (db.backend === 'postgres') {
     return (await db.query(`
       SELECT slug, title, type, page_kind, summary, compiled_truth, frontmatter_json, updated_at, timeline

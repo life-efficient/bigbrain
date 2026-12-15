@@ -1165,3 +1165,29 @@ test('embedding input limit guards a single large page and the offline CLI repor
   assert.equal(offline.embedding_guard.max_embedding_inputs_per_sync, 5);
   assert.equal(offline.embeddings_generated, 0);
 });
+
+test('partial sync commits page text, search and links together and matches a rebuild', async t => {
+  const fixture = await createFixture('bigbrain-partial-atomic-');
+  t.after(() => fs.rm(fixture.rootDir, {recursive:true, force:true}));
+  const config = await loadConfig({configPath:fixture.configPath});
+  const db = await openDatabase(config);
+  t.after(() => db.close());
+  const write = (name, text) => writeMarkdown(fixture.brainHome, 'people/' + name + '.md', text);
+  await write('a', '# A\nOld.');
+  await write('b', '# B');
+  const full = {config, apiKey:null};
+  await syncBrain(full);
+  const partial = {...full, changedPaths:['people/a.md']};
+  await write('a', '# A\nNew [link](b.md)');
+  db.raw.exec("CREATE TRIGGER reject_link BEFORE INSERT ON links BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;");
+  await assert.rejects(syncBrain(partial), /synthetic failure/);
+  assert.match((await getPageRecord(db, 'people/a')).body_markdown, /Old/);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM pages_fts WHERE pages_fts MATCH 'Old'").get().n, 1);
+  db.raw.exec('DROP TRIGGER reject_link');
+  const snapshot = () => db.raw.prepare('SELECT from_slug,to_slug,is_resolved FROM links ORDER BY from_slug,to_slug').all();
+  await syncBrain(partial);
+  const after = snapshot();
+  assert.equal(after[0].is_resolved, 1);
+  await syncBrain(full);
+  assert.deepEqual(snapshot(), after);
+});
