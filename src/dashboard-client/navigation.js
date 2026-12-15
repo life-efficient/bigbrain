@@ -1,10 +1,10 @@
 import { overlayById } from './overlays/registry.js';
 
-const VIEWS = new Set(['graph', 'recents', 'explorer', 'tasks', 'analytics']);
-const ROUTES = { graph: 'graph', recents: 'stream', explorer: 'explorer', tasks: 'tasks', analytics: 'analytics' };
+const VIEWS = new Set(['today', 'graph', 'recents', 'explorer', 'tasks', 'analytics']);
+const ROUTES = { today: 'today', graph: 'graph', recents: 'stream', explorer: 'explorer', tasks: 'tasks', analytics: 'analytics' };
 const ROUTE_VIEWS = Object.fromEntries(Object.entries(ROUTES).map(([view, route]) => [route, view]));
 
-export function dashboardNavigationFromUrl(url, basePath = '') {
+export function dashboardNavigationFromUrl(url, basePath = '', startView = 'today') {
   const location = new URL(url, 'http://localhost');
   const base = normalizeBasePath(basePath);
   const relative = location.pathname.startsWith(`${base}/`)
@@ -13,7 +13,7 @@ export function dashboardNavigationFromUrl(url, basePath = '') {
   const legacyView = location.searchParams.get('view');
   const overlay = overlayViewFromRoute(relative);
   const view = ROUTE_VIEWS[relative] || overlay || (relative === '' || relative === 'index.html'
-    ? (isKnownView(legacyView) ? legacyView : 'graph') : 'graph');
+    ? (isKnownView(legacyView) ? legacyView : location.searchParams.has('page') || location.searchParams.has('domain') ? 'graph' : startView) : 'graph');
   const slug = validSlug(location.searchParams.get('page'));
   const focus = view === 'graph' && Boolean(slug) && location.searchParams.get('focus') === '1';
   const image = location.searchParams.get('image');

@@ -40,6 +40,16 @@ images: [{"path":"people/.raw/alice.png","caption":"Portrait"}]
       assert.equal(payload.meta.kind, kind);
       assert.equal(payload.items[0].slug, 'people/alice');
     }
+    const home = await (await fetch(baseUrl + '/today')).text();
+    const asset = home.match(/src="(\/assets\/dashboard-client\.js\?v=[a-f0-9]{64})"/)?.[1];
+    assert.ok(asset);
+    const versioned = await fetch(baseUrl + asset);
+    assert.match(versioned.headers.get('cache-control'), /immutable/);
+    await versioned.arrayBuffer();
+    const stale = await fetch(baseUrl + asset + 'old');
+    assert.equal(stale.headers.get('cache-control'), 'no-store');
+    await stale.arrayBuffer();
+
     for (const route of ['/graph?domain=ai-infrastructure', '/stream?kind=images&image=people%2F.raw%2Falice.png']) {
       const response = await fetch(`${baseUrl}${route}`);
       assert.equal(response.status, 200, `${route} should open directly`);

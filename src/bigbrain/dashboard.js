@@ -727,7 +727,7 @@ function isDashboardAppPath(pathname, basePath) {
     : [basePath, `${basePath}/`, `${basePath}/index.html`];
   return rootPaths.includes(pathname)
     || (pathname.startsWith(`${basePath}/overlays/`) && /^overlays\/[a-z0-9-]+$/.test(pathname.slice(`${basePath}/`.length)))
-    || ['graph', 'stream', 'explorer', 'tasks', 'analytics'].some((route) => pathname === `${basePath}/${route}`);
+    || ['today', 'graph', 'stream', 'explorer', 'tasks', 'analytics'].some((route) => pathname === `${basePath}/${route}`);
 }
 
 function canonicalPageRouteBasePath(pathname, basePath) {
@@ -1022,6 +1022,10 @@ function renderAppHtml({ assetVersion = '', devVersionPath = '/__bigbrain/dev-ve
         z-index: 20;
       }
       .settings-dropdown {
+        position: relative;
+        inset: auto;
+        max-height: var(--radix-dropdown-menu-content-available-height);
+        overflow: auto;
         width: min(320px, calc(100vw - 40px));
         padding: 14px;
         border-radius: 18px;
@@ -1050,6 +1054,9 @@ function renderAppHtml({ assetVersion = '', devVersionPath = '/__bigbrain/dev-ve
         color: var(--muted);
       }
       .settings-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+      .settings-dropdown .settings-link { border: 0; border-radius: 7px; }
+      .settings-dropdown [data-highlighted]:not(.active) { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); }
+      .settings-dropdown [data-disabled] { cursor: default; color: var(--muted); }
       .settings-link:hover { border-color: var(--line-strong); background: var(--surface-muted); }
       .settings-demo-toggle.selected { border-color: rgba(0,255,102,0.28); background: rgba(0,255,102,0.08); }
       .settings-demo-toggle strong { font-size: 11px; font-weight: 700; }
@@ -1367,6 +1374,34 @@ function renderAppHtml({ assetVersion = '', devVersionPath = '/__bigbrain/dev-ve
       .view-tasks.preview-open .list-page-card { width: 100%; max-width: none; margin: 0; }
       .list-scroll-region { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
       .standalone-list-region { height: 100%; overflow: auto; padding-right: 4px; }
+      .today { padding-block: clamp(10px, 4vh, 46px); }
+      .today header, .today-section-heading, .today-row, .resource-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .today header, .today-section-heading { flex-wrap: wrap; }
+      .today header span, .today small, .today p, .resource-error { color: var(--muted); font-size: 13px; }
+      .today h1 { font-size: 32px; letter-spacing: -0.04em; margin: 0; }
+      .today h2 { font-size: 17px; letter-spacing: -0.02em; margin: 0; }
+      .today section { margin-top: 28px; }
+      .today-section-heading { padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+      .today button, .resource-error button { color: var(--ink); background: transparent; border: 0; border-radius: 7px; cursor: pointer; text-align: left; font: inherit; }
+      .today-section-heading button, .resource-error button { font-size: 13px; padding: 7px 9px; }
+      .today-row { width: 100%; padding: 11px 8px; line-height: 1.5; flex-wrap: wrap; }
+      .today-row strong { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+      .today-row small { overflow-wrap: anywhere; }
+      .today-row small[data-urgent="true"] { color: #fca5a5; }
+      .theme-light .today-row small[data-urgent="true"] { color: #982526; }
+      @media (max-width: 640px) {
+        html:not(.bigbrain-desktop) .topline-brand { display: none; }
+        .view-nav-header { width: 100%; justify-content: space-between; gap: 4px; }
+        .view-nav-header .view-chip, .view-nav-header .overlays-button { padding: 8px 7px; font-size: 12px; min-height: 36px; gap: 4px; }
+        .topline .dashboard-search { flex: 1; min-width: 80px; }
+        .today-row { gap: 4px; }
+      }
+      .today button:is(:hover,:focus-visible), .resource-error button:is(:hover,:focus-visible) { background: var(--surface-muted); }
+      .resource-skeleton { display: grid; gap: 14px; padding: 14px 8px; }
+      .resource-skeleton i { display: block; background: var(--surface-muted); height: 16px; width: 70%; border-radius: 6px; }
+      .resource-skeleton i:nth-child(2) { width: 45%; }
+      .resource-skeleton i:nth-child(3) { width: 55%; }
+      @media (max-width: 980px) { .view-chip-kbd { display: none; } .view-nav-header { flex-wrap: wrap; } }
       .loading-card { min-height: 180px; display: grid; gap: 10px; align-content: center; }
       .fallback-main { padding: 24px; display: grid; place-items: center; background: var(--bg); }
       .fallback-main .loading-card { width: min(620px, calc(100vw - 48px)); }
@@ -2579,8 +2614,9 @@ export async function buildTasksPayload(config, db = null, requestUrl = new URL(
   const activeMembers = db ? await listActiveMembers(db) : [];
   const activeMemberMap = memberMapByPersonSlug(activeMembers);
   const currentMember = await resolveCurrentMember(db, actor);
-  const requestedAssignee = await resolveRequestedAssignee(db, requestUrl, actor);
-  const hasAssigneeFilter = requestUrl.searchParams.has('assignee');
+  const useMemberDefault = !requestUrl.searchParams.has('assignee') && requestUrl.searchParams.get('default') === 'me';
+  const requestedAssignee = useMemberDefault ? currentMember : await resolveRequestedAssignee(db, requestUrl, actor);
+  const hasAssigneeFilter = requestUrl.searchParams.has('assignee') || Boolean(requestedAssignee);
   const filteredPages = hasAssigneeFilter
     ? requestedAssignee
       ? taskPages.filter((task) => task.assignee_slugs.includes(requestedAssignee.person_slug))
@@ -3916,7 +3952,8 @@ function stripSourceReferences(value) {
 }
 
 async function buildRecentPayload(db) {
-  const pages = (await listPages(db)).slice(-24).reverse();
+  const sql = 'SELECT slug, title, type, summary, updated_at FROM pages ORDER BY updated_at DESC, slug ASC LIMIT 24';
+  const pages = db.backend === 'postgres' ? (await db.query(sql)).rows : db.raw.prepare(sql).all();
   return { pages };
 }
 

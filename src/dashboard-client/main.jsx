@@ -1,3 +1,4 @@
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Dialog from '@radix-ui/react-dialog';
 import React, { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -67,6 +68,8 @@ import { buildFocusedSubgraphGraph } from './graph/focused-subgraph-data.js';
 import { deriveGraphMotion, graphPayloadsEqual } from './graph/live-graph.js';
 import { nextGraphDomainFilter, nextGraphStyleOption } from './graph/style-shortcuts.js';
 import { graphNodeDomains, graphNodeMatchesFilters } from './graph/scope.js';
+import { useDashboardResource } from './dashboard-resources.js';
+import { Today, ResourceStatus } from './today.jsx';
 import { overlayById } from './overlays/registry.js';
 import { OverlaysController } from './overlays/shell.jsx';
 import {
@@ -203,6 +206,14 @@ function loadGraphPreferences() {
   return defaults;
 }
 
+function preferredStartView() {
+  try {
+    const view = window.localStorage.getItem('bigbrain:start-view');
+    if (['today', 'graph', 'explorer', 'recents'].includes(view)) return view;
+  } catch { /* Storage is optional. */ }
+  return 'today';
+}
+
 function DashboardApp() {
   const [demoMode, setDemoMode] = useState(() => Boolean(loadGraphPreferences().demoMode));
   // Never reuse live search, editor, menu or preview state in a demo session.
@@ -219,7 +230,7 @@ function DashboardSession({ demoMode, setDemoMode }) {
   const dashboardBasePath = document.body?.dataset?.dashboardBasePath || '';
   const [navigation, setNavigation] = useState(() => demoMode
     ? dashboardNavigationFromUrl('/graph')
-    : dashboardNavigationFromUrl(window.location.href, dashboardBasePath));
+    : dashboardNavigationFromUrl(window.location.href, dashboardBasePath, preferredStartView()));
   const navigationRef = useRef(navigation);
   navigationRef.current = navigation;
   const historyEndRef = useRef(0);
@@ -283,16 +294,34 @@ function DashboardSession({ demoMode, setDemoMode }) {
     return () => window.removeEventListener('keydown', handleHistoryShortcut);
   }, []);
   const savedGraphPreferences = useMemo(() => loadGraphPreferences(), []);
-  const [state, setState] = useState(() => demoMode
-    ? { status: 'ready', data: buildDemoDashboard(demoSeed), error: null }
-    : { status: 'loading', data: null, error: null });
+  const [demo] = useState(() => demoMode ? buildDemoDashboard(demoSeed) : null);
+  const [assigneeFilter, setAssigneeFilter] = useState(null);
+  const [searchActive, setSearchActive] = useState(false);
+  const [startView, setStartView] = useState(preferredStartView);
+  const [startViewError, setStartViewError] = useState(false);
+  const view = navigation.view;
+  const aboutResource = useDashboardResource(demoMode ? null : '/api/about', fetchJson, demo?.about);
+  const about = aboutResource.data;
+  const state = { status: aboutResource.error ? 'error' : about ? 'ready' : 'loading', error: aboutResource.error };
+  const enabled = Boolean(about && !demoMode);
+  const filesystemExplorerEnabled = about?.capabilities?.filesystem_explorer === true;
+  const graphResource = useDashboardResource(enabled && (view === 'graph' || searchActive) ? '/api/graph' : null, fetchJson, demo?.graph);
+  const taskQuery = assigneeFilter === null ? '?default=me' : assigneeFilter ? `?${new URLSearchParams({ assignee: assigneeFilter })}` : '';
+  const taskResource = useDashboardResource(enabled && ['today', 'tasks', 'graph'].includes(view) ? `/api/tasks${taskQuery}` : null, fetchJson, demo?.tasks);
+  const healthResource = useDashboardResource(enabled ? '/api/health' : null, fetchJson, demo?.health);
+  const recentResource = useDashboardResource(enabled && view === 'today' ? '/api/recent' : null, fetchJson, demo?.recent);
+  const showExplorer = enabled && view === 'explorer' && filesystemExplorerEnabled;
+  const treeResource = useDashboardResource(showExplorer ? '/api/explorer/tree' : null, fetchJson, demo?.explorer);
+  const filesResource = useDashboardResource(showExplorer ? '/api/explorer/recent' : null, fetchJson, demo?.explorer?.recent);
+  const { data: tasks, loading: assigneeLoading } = taskResource;
+  const health = healthResource.data;
+  const graph = graphResource.data;
   const [splashDismissed, setSplashDismissed] = useState(false);
   useEffect(() => {
     if (state.status !== 'ready') return undefined;
     const timer = window.setTimeout(() => setSplashDismissed(true), SPLASH_EXIT_MS);
     return () => window.clearTimeout(timer);
   }, [state.status]);
-  const view = navigation.view;
   const setView = (nextView) => navigate({ view: nextView });
   const [visualizerId, setVisualizerId] = useState(savedGraphPreferences.visualizerId);
   const [nodeShape, setNodeShape] = useState(savedGraphPreferences.nodeShape);
@@ -329,24 +358,20 @@ function DashboardSession({ demoMode, setDemoMode }) {
   const [healthOpen, setHealthOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [analytics, setAnalytics] = useState({ status: 'idle', data: null, error: null });
-  const [assigneeFilter, setAssigneeFilter] = useState('');
-  const [assigneeLoading, setAssigneeLoading] = useState(false);
   const demoModeRef = useRef(demoMode);
   const demoSeedRef = useRef(demoSeed);
   const previewRequestRef = useRef(0);
   const lineageRequestRef = useRef(0);
-  const defaultAssigneeAppliedRef = useRef(false);
   const visualizerRef = useRef(null);
   const healthMenuRef = useRef(null);
   const settingsMenuRef = useRef(null);
   const sidecarResizeRef = useRef(null);
   const latestGraphRef = useRef(null);
   const graphMotionEligibleRef = useRef(false);
-  latestGraphRef.current = state.data?.graph || latestGraphRef.current;
+  latestGraphRef.current = graph || latestGraphRef.current;
   graphMotionEligibleRef.current = view === 'graph' && !preview && !lineage;
   demoModeRef.current = demoMode;
   demoSeedRef.current = demoSeed;
-  const filesystemExplorerEnabled = state.data?.about?.capabilities?.filesystem_explorer === true;
 
   useEffect(() => {
     try {
@@ -419,84 +444,27 @@ function DashboardSession({ demoMode, setDemoMode }) {
   }, [state.status]);
 
   useEffect(() => {
-    if (demoMode) return undefined;
-    let cancelled = false;
-
-    async function load() {
-      setAssigneeLoading(true);
-      try {
-        const assigneeQuery = assigneeFilter ? `?${new URLSearchParams({ assignee: assigneeFilter }).toString()}` : '';
-        const about = await fetchJson('/api/about');
-        const [schema, tasks, recent, health, graph, explorer, explorerRecent] = await Promise.all([
-          fetchJson('/api/schema'),
-          fetchJson(`/api/tasks${assigneeQuery}`),
-          fetchJson('/api/recent'),
-          fetchJson('/api/health'),
-          fetchJson('/api/graph'),
-          about?.capabilities?.filesystem_explorer === true
-            ? fetchJson('/api/explorer/tree')
-            : Promise.resolve(null),
-          about?.capabilities?.filesystem_explorer === true
-            ? fetchJson('/api/explorer/recent')
-            : Promise.resolve(null),
-        ]);
-        if (cancelled) return;
-        const currentMemberSlug = tasks?.filters?.current_member?.person_slug || '';
-        if (!defaultAssigneeAppliedRef.current && !assigneeFilter && currentMemberSlug) {
-          defaultAssigneeAppliedRef.current = true;
-          setAssigneeFilter(currentMemberSlug);
-          return;
-        }
-        defaultAssigneeAppliedRef.current = true;
-        setAssigneeLoading(false);
-        setState({
-          status: 'ready',
-          error: null,
-          data: {
-            about,
-            schema,
-            tasks,
-            recent,
-            health,
-            graph,
-            explorer: explorer ? { ...explorer, recent: explorerRecent } : null,
-          },
-        });
-      } catch (error) {
-        if (cancelled) return;
-        setAssigneeLoading(false);
-        setState({ status: 'error', error: String(error), data: null });
-      }
-    }
-
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [assigneeFilter]);
-
-  useEffect(() => {
-    if (demoMode || state.status !== 'ready' || typeof EventSource === 'undefined') return undefined;
+    if (demoMode || !graph || typeof EventSource === 'undefined') return undefined;
     let cancelled = false;
     let refreshTimer = 0;
     let refreshInFlight = false;
     const pendingEvents = [];
     const source = new EventSource('/api/graph/events');
+    const controller = new AbortController();
+    let connected = false;
 
     const refreshGraph = async ({ animate = true } = {}) => {
       if (refreshInFlight) return;
       refreshInFlight = true;
       const sourceEvents = pendingEvents.splice(0);
       try {
-        const nextGraph = await fetchJson('/api/graph', { cache: 'no-store' });
+        const nextGraph = await fetchJson('/api/graph', { cache: 'no-store', signal: controller.signal });
         if (cancelled) return;
         const previousGraph = latestGraphRef.current;
         const motion = deriveGraphMotion(previousGraph, nextGraph, sourceEvents);
         latestGraphRef.current = nextGraph;
         if (!graphPayloadsEqual(previousGraph, nextGraph)) {
-          setState((current) => current.status === 'ready'
-            ? { ...current, data: { ...current.data, graph: nextGraph } }
-            : current);
+          graphResource.replace(nextGraph);
         }
         if (animate && motion.changes.length && graphMotionEligibleRef.current) setGraphMotion(motion);
       } catch {
@@ -510,7 +478,10 @@ function DashboardSession({ demoMode, setDemoMode }) {
       window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => refreshGraph({ animate: true }), 180);
     };
-    source.addEventListener('ready', () => refreshGraph({ animate: false }));
+    source.addEventListener('ready', () => {
+      if (connected) refreshGraph({ animate: false });
+      connected = true;
+    });
     source.addEventListener('graph-change', (event) => {
       try {
         pendingEvents.push(JSON.parse(event.data));
@@ -522,9 +493,10 @@ function DashboardSession({ demoMode, setDemoMode }) {
     return () => {
       cancelled = true;
       window.clearTimeout(refreshTimer);
+      controller.abort();
       source.close();
     };
-  }, [state.status]);
+  }, [demoMode, Boolean(graph)]);
 
   useEffect(() => {
     if (view === 'graph' && !preview && !lineage) return;
@@ -634,7 +606,10 @@ function DashboardSession({ demoMode, setDemoMode }) {
       }
 
       const key = event.key.toLowerCase();
-      if (key === 'g') {
+      if (key === 'h') {
+        event.preventDefault();
+        setView('today');
+      } else if (key === 'g') {
         event.preventDefault();
         setView('graph');
       } else if (key === 'e' && filesystemExplorerEnabled) {
@@ -655,12 +630,12 @@ function DashboardSession({ demoMode, setDemoMode }) {
     };
   }, [filesystemExplorerEnabled]);
 
-  const taskSections = Array.isArray(state.data?.tasks?.sections) ? state.data.tasks.sections : [];
+  const taskSections = Array.isArray(tasks?.sections) ? tasks.sections : [];
   const displayTaskSections = useMemo(() => (
     demoMode ? buildDemoTaskSections(taskSections, demoSeed) : taskSections
   ), [demoMode, demoSeed, taskSections]);
   const graphTaskNodes = useMemo(() => {
-    const nodes = Array.isArray(state.data?.graph?.nodes) ? state.data.graph.nodes : [];
+    const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
     return nodes
       .filter((node) => node?.type === 'tasks' && node?.slug)
       .sort((left, right) => {
@@ -670,7 +645,7 @@ function DashboardSession({ demoMode, setDemoMode }) {
       })
       .slice(0, 6)
       .map((node) => ({ ...node, status: 'open', completed: false }));
-  }, [state.data?.graph]);
+  }, [graph]);
   const rawGraphFlowTasks = useMemo(() => {
     const taskItems = taskSections
       .flatMap((section) => section.items || [])
@@ -681,10 +656,10 @@ function DashboardSession({ demoMode, setDemoMode }) {
   const graphFlowTasks = useMemo(() => (
     demoMode ? buildDemoTasks(rawGraphFlowTasks, demoSeed) : rawGraphFlowTasks
   ), [demoMode, demoSeed, rawGraphFlowTasks]);
-  const displayGraph = state.data?.graph;
+  const displayGraph = graph;
   const displayExplorer = useMemo(() => (
-    demoMode ? buildDemoExplorer(state.data?.explorer, demoSeed) : state.data?.explorer
-  ), [demoMode, demoSeed, state.data?.explorer]);
+    demoMode ? buildDemoExplorer(demo.explorer, demoSeed) : { ...treeResource.data, recent: filesResource.data }
+  ), [demo, demoMode, demoSeed, treeResource.data, filesResource.data]);
 
   const handleGraphNodeOpen = useEffectEvent(async (slug, record = true) => {
     if (!slug) return;
@@ -854,7 +829,6 @@ function DashboardSession({ demoMode, setDemoMode }) {
     return <DashboardFatalError error={new Error(state.error)} />;
   }
 
-  const { about, schema, tasks, recent, health, graph, explorer } = state.data;
   const members = Array.isArray(tasks?.members) ? tasks.members : [];
   const healthFindingCount = Number.isFinite(health?.finding_count) ? health.finding_count : 0;
   const healthFindings = Array.isArray(health?.findings)
@@ -865,6 +839,7 @@ function DashboardSession({ demoMode, setDemoMode }) {
   const healthSeverity = deriveHealthSeverity(healthFindings);
 
   const views = [
+    { id: 'today', label: 'Today', shortcut: 'H' },
     { id: 'graph', label: 'Graph', shortcut: 'G' },
     ...(filesystemExplorerEnabled ? [{ id: 'explorer', label: 'Explorer', shortcut: 'E' }] : []),
     { id: 'recents', label: 'Stream', shortcut: 'R' },
@@ -912,8 +887,7 @@ function DashboardSession({ demoMode, setDemoMode }) {
   }
 
   function handleAssigneeFilterChange(nextAssignee) {
-    if (nextAssignee === assigneeFilter) return;
-    setAssigneeLoading(true);
+    if (nextAssignee === (assigneeFilter ?? tasks?.filters?.assignee ?? '')) return;
     setAssigneeFilter(nextAssignee);
   }
 
@@ -965,58 +939,62 @@ function DashboardSession({ demoMode, setDemoMode }) {
                 ))}
                 {menu}
               </div>
-              {!overlayById(view)?.hideGlobalSearch ? <DashboardSearch nodes={searchableNodes} onSelectPage={focusGraphNode} /> : null}
+              {!overlayById(view)?.hideGlobalSearch ? <DashboardSearch nodes={searchableNodes} onSelectPage={focusGraphNode} onActivate={() => setSearchActive(true)} resource={graphResource} /> : null}
               <div className="topline-actions">
                 {demoMode ? <span className="demo-mode-badge">Demo mode</span> : null}
                 <div className="settings-menu" ref={settingsMenuRef}>
-                  <button
-                    type="button"
-                    className={`settings-button ${settingsOpen ? 'open' : ''}`}
-                    aria-label="Open settings"
-                    aria-expanded={settingsOpen}
-                    onClick={() => {
-                      setHealthOpen(false);
-                      setSettingsOpen((value) => !value);
-                    }}
-                  >
-                    <SettingsIcon />
-                  </button>
-                  {settingsOpen ? (
-                    <div className="settings-dropdown" role="menu">
-                      <div className="settings-dropdown-head">
-                        <strong>Settings</strong>
-                        <span className="meta">Appearance</span>
-                      </div>
+                  <DropdownMenu.Root modal={false} open={settingsOpen} onOpenChange={open => {
+                    if (open) setHealthOpen(false);
+                    setSettingsOpen(open);
+                  }}>
+                    <DropdownMenu.Trigger asChild>
+                      <button type="button" className={`settings-button ${settingsOpen ? 'open' : ''}`} aria-label="Open settings">
+                        <SettingsIcon />
+                      </button>
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Content className="settings-dropdown" align="end" sideOffset={8} collisionPadding={12}>
+                      <DropdownMenu.Label className="settings-dropdown-head"><strong>Settings</strong></DropdownMenu.Label>
                       <div className="settings-field">
                         <span className="settings-label">Theme</span>
                         <ThemeModeToggle themeMode={themeMode} onChange={setThemeMode} />
                       </div>
-                      <div className="settings-field">
-                        <span className="settings-label">Demo mode</span>
-                        <button
-                          type="button"
-                          className={`settings-link settings-demo-toggle ${demoMode ? 'selected' : ''}`}
-                          role="switch"
-                          aria-label="Demo mode"
-                          aria-checked={demoMode}
-                          onClick={() => handleDemoModeChange(!demoMode)}
-                        >
-                          <span>Safe example data <kbd className="settings-shortcut">Shift+D</kbd></span>
-                          <strong>{demoMode ? 'On' : 'Off'}</strong>
-                        </button>
-                      </div>
-                      {!demoMode ? <button type="button" className="settings-link" role="menuitem" onClick={openAnalytics}>
+                      <DropdownMenu.CheckboxItem
+                        className={`settings-link settings-demo-toggle ${demoMode ? 'selected' : ''}`}
+                        aria-label="Demo mode"
+                        checked={demoMode}
+                        onCheckedChange={handleDemoModeChange}
+                      >
+                        <span>Demo mode <kbd className="settings-shortcut">Shift+D</kbd></span>
+                        <strong>{demoMode ? 'On' : 'Off'}</strong>
+                      </DropdownMenu.CheckboxItem>
+                      {!demoMode && views.some(item => item.id === view) ? (
+                        <DropdownMenu.Item className="settings-link" disabled={startView === view}
+                          onSelect={(event) => {
+                            try {
+                              window.localStorage.setItem('bigbrain:start-view', view);
+                              setStartView(view);
+                              setStartViewError(false);
+                            } catch {
+                              event.preventDefault();
+                              setStartViewError(true);
+                            }
+                          }}>
+                          {startView === view ? 'Current start view' : 'Set as start view'}
+                        </DropdownMenu.Item>
+                      ) : null}
+                      {startViewError ? <span role="alert">Enable browser storage to save a start view.</span> : null}
+                      {!demoMode ? <DropdownMenu.Item className="settings-link" onSelect={openAnalytics}>
                         <span>Analytics</span>
                         <span className="meta">MCP activity →</span>
-                      </button> : null}
-                    </div>
-                  ) : null}
+                      </DropdownMenu.Item> : null}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Root>
                 </div>
                 <div className="health-menu" ref={healthMenuRef}>
                   <button
                     type="button"
                     className={`health-button severity-${healthSeverity} ${healthFindingCount ? 'has-findings' : ''} ${healthOpen ? 'open' : ''}`}
-                    aria-label={healthFindingCount ? `${healthFindingCount} health findings` : 'No health findings'}
+                    aria-label={healthResource.error ? 'Health unavailable' : healthResource.loading ? 'Checking health' : healthFindingCount ? `${healthFindingCount} health findings` : 'No health findings'}
                     aria-expanded={healthOpen}
                     onClick={() => {
                       setSettingsOpen(false);
@@ -1031,10 +1009,10 @@ function DashboardSession({ demoMode, setDemoMode }) {
                       <div className="health-dropdown-head">
                         <strong>Health</strong>
                         <span className="meta">
-                          {healthFindingCount ? `${healthFindingCount} item${healthFindingCount === 1 ? '' : 's'} to review` : 'All clear'}
+                          {healthResource.error ? 'Unavailable' : healthResource.loading ? 'Checking' : healthFindingCount ? `${healthFindingCount} item${healthFindingCount === 1 ? '' : 's'} to review` : 'All clear'}
                         </span>
                       </div>
-                      {healthFindings.length ? (
+                      {healthResource.loading || healthResource.error ? <ResourceStatus resource={healthResource} label="Health" /> : healthFindings.length ? (
                         <div className="health-dropdown-list">
                           {healthFindings.map((item, index) => (
                             <div key={`${item.page_slug || item.finding_type}:${index}`} className={`health-dropdown-item ${item.severity}`}>
@@ -1053,11 +1031,17 @@ function DashboardSession({ demoMode, setDemoMode }) {
             </div>
 
             <div className={`view-stage ${view === 'graph' || view === 'explorer' || view === 'recents' ? 'view-stage-graph' : 'view-stage-list'}`}>
+              {view === 'today' ? (
+                <Today brainId={about.brain_id} taskResource={taskResource} recentResource={recentResource}
+                  healthResource={healthResource} onView={setView} onOpenPage={openPageBySlug}
+                  onHealth={() => setHealthOpen(true)} describeFinding={formatHealthMessage} />
+              ) : null}
+
               {view === 'tasks' ? (
                 <div className="list-page-card standalone-list-region">
-                  <AssigneeFilter members={members} value={assigneeFilter} onChange={handleAssigneeFilterChange} disabled={assigneeLoading} />
+                  <AssigneeFilter members={members} value={assigneeFilter ?? tasks?.filters?.assignee ?? ''} onChange={handleAssigneeFilterChange} disabled={assigneeLoading} />
                   <div className="task-section">
-                    {assigneeLoading ? <ListLoadingState label="Loading tasks" /> : displayTaskSections.map((section) => (
+                    {assigneeLoading || taskResource.error ? <ResourceStatus resource={taskResource} label="Tasks" /> : displayTaskSections.map((section) => (
                       <div key={section.heading} className="task-group">
                         <h3>{section.heading}</h3>
                         {section.items.map((item, index) => (
@@ -1083,7 +1067,8 @@ function DashboardSession({ demoMode, setDemoMode }) {
                 </div>
               ) : null}
 
-              {view === 'graph' ? (
+              {view === 'graph' && !displayGraph ? <ResourceStatus resource={graphResource} label="Graph" /> : null}
+              {view === 'graph' && displayGraph ? (
                 <GraphPanel
                   graph={displayGraph}
                   motionEvent={graphMotion}
@@ -1132,8 +1117,11 @@ function DashboardSession({ demoMode, setDemoMode }) {
                 />
               ) : null}
 
-              {view === 'explorer' && filesystemExplorerEnabled ? (
+              {view === 'explorer' && !filesystemExplorerEnabled ? <div className="empty-copy">Explorer is unavailable for this connection.</div> : null}
+              {showExplorer && !treeResource.data ? <ResourceStatus resource={treeResource} label="Explorer" /> : null}
+              {view === 'explorer' && treeResource.data ? (
                 <ExplorerPanel
+                  recentResource={filesResource}
                   explorer={displayExplorer}
                   demoMode={demoMode}
                   demoSeed={demoSeed}
@@ -1169,7 +1157,7 @@ function DashboardSession({ demoMode, setDemoMode }) {
   );
 }
 
-function DashboardSearch({ nodes, onSelectPage }) {
+function DashboardSearch({ nodes, onSelectPage, onActivate, resource }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -1253,7 +1241,7 @@ function DashboardSearch({ nodes, onSelectPage }) {
             aria-expanded={open && Boolean(query.trim())}
           aria-activedescendant={focusedIndex >= 0 ? `dashboard-search-result-${focusedIndex}` : undefined}
           onKeyDown={handleInputKeyDown}
-          onFocus={() => setOpen(true)}
+          onFocus={() => { onActivate(); setOpen(true); }}
           onChange={(event) => {
             setQuery(event.target.value);
             setOpen(true);
@@ -1290,7 +1278,9 @@ function DashboardSearch({ nodes, onSelectPage }) {
               <span className="dashboard-search-result-meta">{node.type || 'page'} · {node.slug}</span>
             </button>
           )) : (
-            <div className="dashboard-search-empty">No matching pages</div>
+            <div className="dashboard-search-empty">
+              {resource.loading || resource.error ? <ResourceStatus resource={resource} label="Search" /> : 'No matching pages'}
+            </div>
           )}
         </div>
       ) : null}
@@ -2548,7 +2538,7 @@ function LoadingSplash({ leaving = false }) {
         </div>
         <div className="splash-copy">
           <div className="splash-kicker">Opening brain</div>
-          <div className="splash-status">Loading graph, tasks, and recent changes</div>
+          <div className="splash-status">Connecting to your workspace</div>
         </div>
         <div className="splash-progress" aria-hidden="true">
           <span />
@@ -2571,6 +2561,10 @@ function formatHealthMessage(item) {
   }
 
   switch (item.finding_type) {
+    case 'automation_template_mismatch':
+      return 'Automation templates need updating';
+    case 'skill_template_mismatch':
+      return 'Installed skills need updating';
     case 'git_status':
       return formatGitDurabilityMessage(item.details);
     case 'missing_separator':
@@ -3252,7 +3246,7 @@ function PageLinkSection({ title, links, onPageOpen }) {
   );
 }
 
-function ExplorerPanel({ explorer, demoMode, demoSeed }) {
+function ExplorerPanel({ explorer, demoMode, demoSeed, recentResource }) {
   const root = explorer?.root;
   const recentFiles = Array.isArray(explorer?.recent?.files) ? explorer.recent.files : [];
   const [explorerView, setExplorerView] = useState('folders');
@@ -3386,7 +3380,7 @@ function ExplorerPanel({ explorer, demoMode, demoSeed }) {
             onToggle={toggleDirectory}
             onOpenFile={openFile}
           />
-        ) : (
+        ) : recentResource.error || recentResource.loading ? <ResourceStatus resource={recentResource} label="Recent files" /> : (
           <ExplorerRecentList
             files={recentFiles}
             selectedPath={selectedPath}
@@ -5674,19 +5668,14 @@ function formatGraphTypeLabel(type) {
 
 function ThemeModeToggle({ themeMode, onChange }) {
   return (
-    <div className="theme-toggle" role="group" aria-label="Theme mode">
+    <DropdownMenu.RadioGroup className="theme-toggle" aria-label="Theme mode" value={themeMode} onValueChange={onChange}>
       {GRAPH_THEME_MODES.map((mode) => (
-        <button
-          key={mode}
-          type="button"
-          className={`theme-toggle-button ${themeMode === mode ? 'active' : ''}`}
-          onClick={() => onChange(mode)}
-          aria-pressed={themeMode === mode}
-        >
+        <DropdownMenu.RadioItem key={mode} value={mode} onSelect={event => event.preventDefault()}
+          className={`theme-toggle-button ${themeMode === mode ? 'active' : ''}`}>
           {mode[0].toUpperCase() + mode.slice(1)}
-        </button>
+        </DropdownMenu.RadioItem>
       ))}
-    </div>
+    </DropdownMenu.RadioGroup>
   );
 }
 

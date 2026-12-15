@@ -91,7 +91,7 @@ test('dashboard exposes Demo mode as a persistent graph setting and privacy boun
   const main = await fs.readFile(new URL('../../src/dashboard-client/main.jsx', import.meta.url), 'utf8');
   assert.match(main, /saved\.demoMode/);
   assert.match(main, /localStorage\.setItem\('bigbrain:graph-preferences'/);
-  assert.match(main, /role="switch"[\s\S]*aria-checked=\{demoMode\}/);
+  assert.match(main, /DropdownMenu\.CheckboxItem[\s\S]*checked=\{demoMode\}/);
   assert.match(main, /if \(demoModeRef\.current\) \{[\s\S]*buildDemoPagePreview/);
   assert.match(main, /!preview\?\.demo/);
   assert.match(main, /buildDemoGraphFlowInputs/);

@@ -79,6 +79,12 @@ Task collection overview.
     });
     assert.equal(currentUser.filters.current_member.person_slug, 'people/hani');
 
+    const defaultUrl = new URL('/api/tasks?default=me', 'http://127.0.0.1');
+    const personal = await buildTasksPayload(config, db, defaultUrl, { actor: { email: 'hani@example.com' } });
+    assert.deepEqual(personal.sections, filtered.sections);
+    assert.equal(personal.filters.assignee, 'people/hani');
+    assert.deepEqual((await buildTasksPayload(config, db, defaultUrl)).sections, all.sections);
+
     const unknown = await buildTasksPayload(config, db, new URL('/api/tasks?assignee=people/external-advisor', 'http://127.0.0.1'));
     assert.deepEqual(unknown.sections, []);
     assert.equal(unknown.meta.open_tasks, 0);

@@ -65,3 +65,13 @@ test('legacy root URLs open and new view navigation clears page selection', () =
   assert.deepEqual(updateDashboardNavigation(legacy, { view: 'graph', slug: 'people/bob', focus: true }).slug, 'people/bob');
   assert.equal(dashboardNavigationFromUrl('/graph?page=..%2Fsecret&focus=1').slug, null);
 });
+
+test('Today is the default start view while deep links and pinned views win', () => {
+  for (const base of ['', '/dashboard']) {
+    assert.equal(dashboardNavigationFromUrl(base + '/', base).view, 'today');
+    assert.equal(dashboardNavigationFromUrl(base + '/', base, 'recents').view, 'recents');
+    assert.equal(dashboardNavigationFromUrl(base + '/?page=people/alice', base).view, 'graph');
+    assert.equal(dashboardNavigationFromUrl(base + '/graph', base).view, 'graph');
+    assert.equal(dashboardNavigationHref({ view: 'today' }, base), base + '/today');
+  }
+});

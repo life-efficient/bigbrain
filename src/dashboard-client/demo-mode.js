@@ -181,7 +181,7 @@ export function buildDemoDashboard(seed) {
     graph,
     tasks: { sections: [{ heading: 'Open', items: graph.nodes.filter(node => node.type === 'tasks') }] },
     health: { finding_count: 0, findings: [] },
-    recent: { items: graph.nodes.slice(0, 5) },
+    recent: { pages: graph.nodes.slice(0, 5) },
     explorer: { root: { type: 'directory', path: '', name: 'Demo', children }, recent: { files: files.slice(0, 5) } },
   };
 }
