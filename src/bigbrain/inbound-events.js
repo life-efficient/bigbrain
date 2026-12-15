@@ -483,6 +483,12 @@ export class EventRegistryStore {
     this.snapshot = null;
   }
 
+  // Synchronous executor callbacks consume the most recently observed value.
+  // A local write has no read fingerprint, so the next get() revalidates it.
+  get value() {
+    return this.snapshot?.value ?? null;
+  }
+
   load(force = true) {
     return eventSnapshot(this, raw => {
       const defaults = { runtimeId: this.runtimeId, runtimeKind: this.runtimeKind };
@@ -515,7 +521,7 @@ export class EventRegistryStore {
         audit: audit ? [...(Array.isArray(current.audit) ? current.audit : []), { ...audit, at: this.now().toISOString() }].slice(-200) : current.audit,
       }, { runtimeId: this.runtimeId, runtimeKind: this.runtimeKind });
       await atomicWriteJson(this.filePath, next);
-      this.snapshot = null;
+      this.snapshot = { value: next };
       return next;
     });
   }
@@ -526,6 +532,12 @@ export class EventInboxStore {
     this.filePath = path.resolve(filePath);
     this.now = now;
     this.snapshot = null;
+  }
+
+  // Synchronous executor callbacks consume the most recently observed value.
+  // A local write has no read fingerprint, so the next get() revalidates it.
+  get value() {
+    return this.snapshot?.value ?? null;
   }
 
   load(force = true) {
@@ -576,7 +588,7 @@ export class EventInboxStore {
       state.deliveries[resolvedDeliveryId] = record;
       state.updated_at = this.now().toISOString();
       await atomicWriteJson(this.filePath, state);
-      this.snapshot = null;
+      this.snapshot = { value: state };
       return { duplicate: false, event: record, state };
     });
   }
@@ -587,7 +599,7 @@ export class EventInboxStore {
       state.collectors[listenerId] = { ...(state.collectors[listenerId] || {}), ...value };
       state.updated_at = this.now().toISOString();
       await atomicWriteJson(this.filePath, state);
-      this.snapshot = null;
+      this.snapshot = { value: state };
       return state.collectors[listenerId];
     });
   }
@@ -602,7 +614,7 @@ export class EventInboxStore {
       state.updated_at = this.now().toISOString();
       if (next.outcome) state.outcomes[deliveryId] = summarizeEventOutcome(next);
       await atomicWriteJson(this.filePath, state);
-      this.snapshot = null;
+      this.snapshot = { value: state };
       return next;
     });
   }
@@ -626,7 +638,7 @@ export class EventInboxStore {
       state.deliveries[deliveryId] = event;
       state.updated_at = this.now().toISOString();
       await atomicWriteJson(this.filePath, state);
-      this.snapshot = null;
+      this.snapshot = { value: state };
       return withClaimFlag(event, true);
     });
   }
@@ -659,7 +671,7 @@ export class EventInboxStore {
       if (recovered.length) {
         state.updated_at = this.now().toISOString();
         await atomicWriteJson(this.filePath, state);
-        this.snapshot = null;
+        this.snapshot = { value: state };
       }
       return recovered;
     });
@@ -807,7 +819,7 @@ export class EventInboxStore {
       for (const originId of Object.keys(state.origin_events)) if (!activeOrigins.has(originId)) delete state.origin_events[originId];
       state.updated_at = this.now().toISOString();
       await atomicWriteJson(this.filePath, state);
-      this.snapshot = null;
+      this.snapshot = { value: state };
       return { removed, remaining: Object.keys(state.deliveries).length };
     });
   }
