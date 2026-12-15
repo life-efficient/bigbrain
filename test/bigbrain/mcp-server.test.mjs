@@ -1592,6 +1592,17 @@ test('MCP OAuth scopes filter hosted tools by policy layer', async () => {
     const synced = await rpc(running.url, 'tools/call', { name: 'maintenance/sync', arguments: {} }, adminToken);
     assert.equal(synced.error, undefined, synced.error?.message);
     assert.equal(typeof synced.result.structuredContent.index_totals_after_sync.pages, 'number');
+    const offline = await rpc(running.url, 'tools/call', {
+      name: 'maintenance/sync', arguments: { embedding_mode: 'offline' },
+    }, adminToken);
+    assert.equal(offline.error, undefined);
+    const report = offline.result.structuredContent;
+    assert.equal(report.used_embedding_model, null);
+    const about = await rpc(running.url, 'tools/call', { name: 'about', arguments: {} }, adminToken);
+    const checkpoint = about.result.structuredContent.last_full_sync;
+    assert.equal(checkpoint.status, report.status);
+    assert.equal(checkpoint.pages, report.index_totals_after_sync.pages);
+    assert.equal(checkpoint.embeddings_pending, report.outstanding_work.embeddings_pending);
   } finally {
     if (running) await running.close();
     await fs.rm(fixture.rootDir, { recursive: true, force: true });

@@ -4,7 +4,7 @@ import { safeBrainPath, normalizePagePath } from './page-ops.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { initializeBrainHome, loadConfig, loadState, loadUserEnv, persistState, resolveBrainHome, updateBrainName } from './config.js';
+import { initializeBrainHome, loadConfig, loadState, loadUserEnv, resolveBrainHome, updateBrainName } from './config.js';
 import { conservativeBrainProfileDraft, loadBrainProfile, parseBrainProfileMarkdown, saveBrainProfileRevision, writeBrainProfile } from './brain-profile.js';
 import { MachineCatalog, migrateRegistryV1 } from './machine-catalog.js';
 import { routeGranolaMeeting } from './granola-router.js';
@@ -19,7 +19,7 @@ import { migrateTimelinePages } from './timeline-migrate.js';
 import { listRecentFiles } from './recent.js';
 import { renderSchemaMarkdown, recommendFolderForInput, schemaDescription } from './schema.js';
 import { queryBrain, searchBrain, searchModesReport } from './search.js';
-import { syncBrain } from './sync.js';
+import { syncAndPersist } from './sync-state.js';
 import { resolveWindow } from './time.js';
 import { applyUpdate, checkForUpdate, renderUpdateText, updateExitCode } from './update.js';
 import { EventInboxStore, EventRegistryStore, RssCollector, normalizeListener, normalizeSubscription, defaultEventInboxPath, defaultEventRegistryPath } from './inbound-events.js';
@@ -338,15 +338,19 @@ async function handleRecent(args, global) {
 }
 
 async function handleSync(args, global) {
-  if (args.some(arg => arg !== '--no-ai')) throw new Error('Usage: bigbrain sync [--no-ai]');
+  if (args.length > 1 || (args.length && !['--no-ai', '--batch', '--status'].includes(args[0]))) {
+    throw new Error('Usage: bigbrain sync [--no-ai|--batch|--status]');
+  }
   const config = await loadRuntimeConfig(global);
-  const result = await syncBrain({ config, apiKey: args.includes('--no-ai') ? null : undefined });
-  await persistState(config.statePath, {
-    last_checked_at: new Date().toISOString(),
-    last_run_status: 'success',
-    last_run_summary: `Index now has ${result.index_totals_after_sync.pages} page(s); ${result.outstanding_work.pages_needing_embeddings} page(s) need embeddings`,
-    last_seen_files: [],
-  });
+  if (args[0] === '--status') {
+    const { lastFullSync, lastRunSummary } = await loadState(config);
+    output(global, lastFullSync ?? { status: 'unknown' }, lastFullSync
+      ? `Last full sync ${lastFullSync.finished_at} (${lastFullSync.status}): ${lastRunSummary}`
+      : 'No full sync checkpoint available.');
+    return;
+  }
+  const mode = args[0] === '--no-ai' ? 'offline' : args[0] === '--batch' ? 'batch' : 'auto';
+  const result = await syncAndPersist(config, { mode });
   output(global, result, renderSyncText(result));
 }
 
@@ -1067,7 +1071,7 @@ function output(global, jsonValue, textValue) {
 
 function renderSyncText(result) {
   return [
-    `Sync succeeded. Index now has ${result.index_totals_after_sync.pages} page(s) and ${result.index_totals_after_sync.links} link(s).`,
+    `Sync ${result.status === 'success' ? 'succeeded' : 'partial (' + result.pending_reason + ')'}. Index now has ${result.index_totals_after_sync.pages} page(s) and ${result.index_totals_after_sync.links} link(s).`,
     `Embedding inputs planned: ${result.embedding_plan.inputs} (${result.embedding_plan.utf8_bytes} UTF-8 bytes).`,
     ...result.warnings,
     `Outstanding: ${result.outstanding_work.pages_needing_embeddings} page(s) need embeddings, ${result.outstanding_work.embeddings_pending} embedding(s) pending, ${result.outstanding_work.pages_with_embedding_failures} embedding failure(s).`,

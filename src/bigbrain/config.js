@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { atomicWrite } from './content-writer.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -300,6 +301,7 @@ export async function loadState(input = null, { allowMissing = true } = {}) {
       statePath,
       lastCheckedAt: parsed.last_checked_at ?? null,
       lastRunStatus: parsed.last_run_status ?? null,
+      lastFullSync: parsed.last_full_sync ?? null,
       lastRunSummary: parsed.last_run_summary ?? null,
       lastSeenFiles: parsed.last_seen_files ?? null,
     };
@@ -319,7 +321,7 @@ export async function loadState(input = null, { allowMissing = true } = {}) {
 
 export async function persistState(statePath, state) {
   await fs.mkdir(path.dirname(statePath), { recursive: true });
-  await fs.writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  await atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
 }
 
 export async function updateBrainName(input, brainName) {

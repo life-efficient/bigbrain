@@ -11,7 +11,8 @@ import { callSubstackLedger, substackLedgerInputSchema, substackWorkflow } from 
 import { callRssLedger, rssLedgerInputSchema, rssWorkflow } from './rss-mcp.js';
 import { articleSlug, fetchArticleCapture } from './article-capture.js';
 import { withRssIngestionStatus } from './rss-ingestion-status.js';
-import { persistState } from './config.js';
+import { loadState } from './config.js';
+import { syncAndPersist } from './sync-state.js';
 import { BRAIN_PROFILE_JSON_SCHEMA, authenticatedBrainAbout, loadBrainProfile, saveBrainProfileRevision } from './brain-profile.js';
 import {
   createBrainDomain,
@@ -822,11 +823,13 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
       const availableOperations = toolDefinitions(config)
         .map((tool) => tool.name)
         .filter((toolName) => canCallTool(toolName, actor));
-      return toolJson(authenticatedBrainAbout(config, loaded, {
+      const about = authenticatedBrainAbout(config, loaded, {
         authState: actor ? 'authenticated' : 'local_trusted',
         writable: canCallTool('create_page', actor),
         availableOperations,
-      }));
+      });
+      const state = await loadState(config).catch(() => null);
+      return toolJson({ ...about, last_full_sync: state?.lastFullSync ?? { status: 'unknown' } });
     }
     case 'about/update': {
       const member = await resolveProfileEditor(config, actor, authConfig);
@@ -1009,7 +1012,7 @@ async function executeToolCall({ config, name, args, gitBackupEnabled, actor, au
     }
     case 'maintenance/sync':
     case 'maintenance_sync':
-      return toolJson(await syncAndPersist(config));
+      return toolJson(await syncAndPersist(config, { mode: args.embedding_mode }));
     case 'maintenance/sample_page_quality':
     case 'maintenance_sample_page_quality':
       return toolJson(await sampleCanonicalPagesForQualityAudit(config, args.sample_size));
@@ -1657,17 +1660,6 @@ async function toolComprehensionSession(config, args, actor, authConfig) {
   } finally {
     await db.close?.();
   }
-}
-
-async function syncAndPersist(config) {
-  const result = await syncBrain({ config });
-  await persistState(config.statePath, {
-    last_checked_at: new Date().toISOString(),
-    last_run_status: 'success',
-    last_run_summary: `Index now has ${result.index_totals_after_sync.pages} page(s); ${result.outstanding_work.pages_needing_embeddings} page(s) need embeddings`,
-    last_seen_files: [],
-  });
-  return result;
 }
 
 async function checkMcpReadiness(config) {
@@ -2349,7 +2341,7 @@ function toolDefinitions(config = null) {
     },
     {
       name: 'about',
-      description: 'Return the authenticated routing description and bounded capabilities for this BigBrain instance. Missing or invalid descriptions require approval.',
+      description: 'Return the authenticated routing description, capabilities and last full index sync checkpoint for this BigBrain instance. Missing or invalid descriptions require approval.',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -2639,7 +2631,7 @@ function toolDefinitions(config = null) {
       description: 'Run BigBrain sync for the selected brain and persist the latest sync state. Requires a maintenance/admin scope on hosted OAuth.',
       inputSchema: {
         type: 'object',
-        properties: mutationProperties(),
+        properties: syncProperties(),
         required: mutationRequired(),
       },
     },
@@ -2648,7 +2640,7 @@ function toolDefinitions(config = null) {
       description: 'Alias for maintenance/sync for clients that do not support slash tool names.',
       inputSchema: {
         type: 'object',
-        properties: mutationProperties(),
+        properties: syncProperties(),
         required: mutationRequired(),
       },
     },
@@ -3708,6 +3700,16 @@ function pageImagesField() {
         captured_at: { type: 'string', description: 'Optional image capture timestamp.' },
         confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
       },
+    },
+  };
+}
+
+function syncProperties() {
+  return {
+    ...mutationProperties(),
+    embedding_mode: {
+      type: 'string', enum: ['auto', 'offline', 'batch'], default: 'auto',
+      description: 'Auto skips all generation above configured limits. Offline reconciles local indexes without provider calls. Batch permits one billable slice within both limits. Check outstanding_work before repeating.',
     },
   };
 }

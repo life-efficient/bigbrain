@@ -298,6 +298,20 @@ rows and outdated representations, even when a refresh is blocked or fails.
 On upgrade, run `bigbrain sync --no-ai --json` to reconcile existing vectors
 and review the input budget. This updates local indexes without generating
 vectors. Subsequent AI-enabled syncs use the configured provider and limits.
+
+A normal sync makes no provider requests when the pending work exceeds either
+limit. Use `bigbrain sync --batch --json` to authorize one billable batch within
+both limits. A page larger than the input limit can span several batches. Each
+run skips inputs already saved for that revision. Check `outstanding_work` and
+`pending_reason` before requesting another batch. Resolve provider errors
+before retrying. The MCP `maintenance/sync` tool offers equivalent
+`embedding_mode` choices of `auto`, `offline` and `batch`.
+
+Use `bigbrain sync --status --json` or MCP `about.last_full_sync` to read the
+last full scan without running one. A partial scan has pending embeddings.
+A failed scan preserves the previous recent-files cursor. The checkpoint
+describes that scan only. Check the individual write receipt for newer edits.
+
 Page and task writes index changed paths and inbound link resolution together.
 Full sync still discovers external file changes and repairs derived indexes.
 

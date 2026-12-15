@@ -1256,3 +1256,58 @@ test('provider quota failure pauses remaining pages, redacts the response and re
   assert.equal(retry.embedding_chunks_generated, 2);
   assert.equal(calls, 4);
 });
+
+test('full sync checkpoints distinguish pending, success and failed without advancing a failed scan', async t => {
+  const { syncAndPersist } = await import('../../src/bigbrain/sync-state.js');
+  const { loadState } = await import('../../src/bigbrain/config.js');
+  const fixture = await createFixture('bigbrain-sync-state-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  await writeMarkdown(fixture.brainHome, 'people/one.md', '# One\nTest');
+  const offline = await syncAndPersist(config, {
+    apiKey: 'test', mode: 'offline', embedder: () => assert.fail('offline mode made a provider call'),
+  });
+  assert.equal(offline.status, 'partial');
+  const first = await loadState(config);
+  assert.equal(first.lastRunStatus, 'partial');
+  assert.equal(first.lastFullSync.pending_reason, 'embeddings_disabled');
+  assert.equal(first.lastFullSync.embeddings_pending, 1);
+
+  let calls = 0;
+  const options = { apiKey: 'test', mode: 'batch', embedder: async () => {
+    calls++;
+    await new Promise(resolve => setTimeout(resolve, 30));
+    return [[1, 0]];
+  } };
+  await Promise.all([syncAndPersist(config, options), syncAndPersist(config, options)]);
+  assert.equal(calls, 1, 'concurrent full scans must not pay twice');
+  const complete = await loadState(config);
+  assert.equal(complete.lastRunStatus, 'success');
+  assert.equal(complete.lastFullSync.embeddings_pending, 0);
+  const bad = { ...config, sqlitePath: fixture.rootDir };
+  await assert.rejects(syncAndPersist(bad, { mode: 'offline' }));
+  const failed = await loadState(config);
+  assert.equal(failed.lastCheckedAt, complete.lastCheckedAt);
+  assert.equal(failed.lastRunStatus, 'failed');
+  assert.equal(failed.lastFullSync.status, 'failed');
+  assert.ok(!JSON.stringify(failed.lastFullSync).includes(fixture.rootDir));
+});
+
+test('CLI sync status reads the latest scan without changing indexes or making requests', async t => {
+  const { execFileSync } = await import('node:child_process');
+  const fixture = await createFixture('bigbrain-sync-cli-state-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const config = await loadConfig({ configPath: fixture.configPath });
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath,
+    ['bin/bigbrain.js', 'sync', '--config', config.configPath, '--json', ...args],
+    { encoding: 'utf8', env: { ...process.env, OPENAI_API_KEY: '' } }));
+  assert.equal(cli('--status').status, 'unknown');
+  await assert.rejects(fs.stat(config.sqlitePath), { code: 'ENOENT' });
+  await writeMarkdown(fixture.brainHome, 'people/person.md', '# Person');
+  assert.equal(cli('--batch').status, 'partial');
+  const snapshot = await fs.readFile(config.statePath, 'utf8');
+  const status = cli('--status');
+  assert.equal(status.status, 'partial');
+  assert.equal(status.pages_needing_embeddings, 1);
+  assert.equal(await fs.readFile(config.statePath, 'utf8'), snapshot);
+});

@@ -18,7 +18,7 @@ Commands:
   granola routes approve --source granola --item ID --brain BRAIN_ID [--actor PERSON_SLUG]
   granola routes reject --source granola --item ID [--reason CODE] [--actor PERSON_SLUG]
   granola routes retry --source granola --item ID [--actor PERSON_SLUG]
-  sync [--no-ai]
+  sync [--no-ai|--batch|--status]
   list [--type TYPE]
   get <slug>
   put <slug> [--expected-revision HASH]           (reads markdown from stdin)
