@@ -481,7 +481,7 @@ async function handleEvents(args, global) {
     const trace = await inbox.trace(requireFirstArg(args.slice(1), 'events trace requires <delivery-id>.'));
     const lines = [`${trace.delivery_id}  ${trace.state}  ${trace.attempts} attempt(s)${trace.needs_review ? '  Review needed' : ''}`];
     for (const item of trace.destinations) {
-      lines.push(`${item.brain_id}  ${item.paths.join(', ') || 'No recorded paths'}  Index: ${item.indexed ? 'synced' : 'unknown'}  Backup: unknown`);
+      lines.push(`${item.brain_id}  ${item.paths.join(', ') || 'No recorded paths'}  Index: ${item.indexed === null ? 'unknown' : item.indexed ? 'synced' : 'pending'}  Backup: ${item.backup}`);
     }
     output(global, trace, lines.join('\n'));
     return;

@@ -146,3 +146,30 @@ test('workflow bundle is private, identity-bound, verified and restores atomical
     destination.close();
   }
 });
+
+test('a delivery trace distinguishes saved pages from pending backup without duplicating readbacks', async t => {
+  const { root } = await fixture(t);
+  const filePath = path.join(root, 'inbox.json');
+  const { ScopedFilingBroker } = await import('../../src/bigbrain/inbound-events.js');
+  const broker = new ScopedFilingBroker({
+    brainRegistry: [{id: 'brain_fixture'}],
+    mcpFactory: async () => ({
+      callTool: async name => {
+        if (name === 'events/provenance_list') return {provenance: []};
+        if (name === 'read') return {body: 'private readback'};
+        return {structuredContent: {receipt: {index:'complete',backup:'pending'}}};
+      },
+    }),
+  });
+  const event = {event_id:'sample', type:'webhook', listener_id:'fixture', allowed_brain_ids:['brain_fixture']};
+  const filing = await broker.file(event, {status:'filed', destinations:[{brain_id:'brain_fixture', writes:[
+    {tool:'update_page', commit_message:'Fixture update', arguments:{path:'people/example', body:'private edit'}},
+  ]}]});
+  assert.doesNotMatch(JSON.stringify(filing), /private/);
+  await fs.writeFile(filePath, JSON.stringify({deliveries:{sample:{...event, state:'filed', outcome:{status:'filed', filing}}}}));
+  const trace = await new EventInboxStore({filePath}).trace('sample');
+  assert.equal(trace.needs_review, true);
+  assert.equal(trace.destinations[0].indexed, true);
+  assert.equal(trace.destinations[0].backup, 'pending');
+  assert.deepEqual(trace.destinations[0].paths, ['people/example']);
+});

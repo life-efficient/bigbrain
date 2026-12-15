@@ -741,18 +741,32 @@ export class EventInboxStore {
     // Return identifiers and evidence paths only, never source payloads, write
     // arguments, model output or captured exceptions.
     const destinations = new Map();
-    for (const destination of [...(outcome?.destinations || []), ...(outcome?.filing?.destinations || [])]) {
+    const list = value => Array.isArray(value) ? value : [];
+    const verified = list(outcome?.filing?.destinations);
+    for (const destination of [...list(outcome?.destinations), ...verified]) {
       if (!destination?.brain_id) continue;
       const entry = destinations.get(destination.brain_id) || {
-        brain_id: destination.brain_id, paths: [], duplicate: false, indexed: null, backed_up: null,
+        brain_id: destination.brain_id, paths: [], duplicate: false, indexed: null, backed_up: null, backup: 'unknown',
       };
-      entry.paths = [...new Set([...entry.paths, ...(destination.paths || []),
-        ...(destination.provenance || []).map(row => row.page_slug),
-        ...(destination.writes || []).map(row => row?.path || row?.page_slug || row?.structuredContent?.path),
+      entry.paths = [...new Set([...entry.paths, ...list(destination.paths),
+        ...list(destination.provenance).map(row => row?.page_slug),
+        ...list(destination.writes).map(row => row?.path || row?.page_slug || row?.structuredContent?.path),
       ].filter(value => typeof value === 'string' && value))];
-      if (outcome?.filing?.destinations?.includes(destination)) {
+      if (verified.includes(destination)) {
         entry.duplicate ||= destination.duplicate === true;
-        if (destination.indexed === true) entry.indexed = true;
+        const writes = list(destination.writes);
+        const status = field => {
+          if (writes.some(write => write?.receipt?.[field] === 'pending')) return 'pending';
+          for (const value of ['complete', 'disabled']) {
+            if (writes.length && writes.every(write => write?.receipt?.[field] === value)) return value;
+          }
+          return 'unknown';
+        };
+        const index = status('index');
+        if (destination.indexed === true || index === 'complete') entry.indexed = true;
+        else if (index === 'pending') entry.indexed = false;
+        entry.backup = status('backup');
+        entry.backed_up = entry.backup === 'complete' ? true : entry.backup === 'pending' ? false : null;
       }
       destinations.set(entry.brain_id, entry);
     }
@@ -763,6 +777,7 @@ export class EventInboxStore {
       next_retry_at: event.next_retry_at, capture: event.ingestion_result?.capture || null,
       source_outcome: outcome?.rss_outcome || null, destinations: [...destinations.values()],
       needs_review: ['failed', 'quarantined'].includes(event.state) || outcome?.rss_outcome === 'needs_review'
+        || [...destinations.values()].some(entry => entry.indexed === false || entry.backed_up === false)
         || (event.state === 'filed' && (!destinations.size || event.ingestion_result?.capture === 'partial')),
     };
   }
@@ -1620,17 +1635,20 @@ export class ScopedFilingBroker {
     if (write.tool === 'update_page') {
       args.body = String(args.body || '');
       args.timeline_entry = args.timeline_entry || `Updated from ${provenance.source_label}.`;
-      await client.callTool('update_page', args);
-      return client.callTool('read', { path: args.path });
     }
     const result = await client.callTool(write.tool, args);
-    const pathValue = args.path || args.page_path;
+    if (result?.isError) throw new Error(`Filing write failed for ${write.tool}.`);
+    const payload = result?.structuredContent || result;
+    const pathValue = args.path || args.page_path || payload?.path;
     if (pathValue) {
       const readback = await client.callTool('read', { path: pathValue });
-      if (!readback) throw new Error(`Missing canonical read-back for ${pathValue}.`);
-      return readback;
+      if (!readback || readback.isError) throw new Error(`Missing canonical read-back for ${pathValue}.`);
     }
-    return result;
+    // Keep the operation evidence without duplicating the page body in the inbox.
+    return {
+      path: pathValue || null,
+      receipt: payload?.receipt ? {index: payload.receipt.index, backup: payload.receipt.backup} : null,
+    };
   }
 }
 
