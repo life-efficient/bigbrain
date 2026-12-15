@@ -20,8 +20,10 @@ test('page summaries are stored once in frontmatter and read separately from the
     const brainHome = path.join(rootDir, 'brain');
     const init = await initializeBrainHome(brainHome, {
       brainName: 'Summary Test Brain',
-      env: { HOME: rootDir, BIGBRAIN_POINTER_PATH: path.join(rootDir, 'pointer') },
+      env: { HOME: rootDir },
     });
+    const pointer = path.join(rootDir, '.config', 'bigbrain', 'default-brain-home');
+    assert.equal((await fs.readFile(pointer, 'utf8')).trim(), brainHome);
     const config = await loadConfig({ configPath: init.configPath });
 
     const created = await createBrainPage({

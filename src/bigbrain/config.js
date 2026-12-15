@@ -61,7 +61,8 @@ export function dbPathForBrainHome(brainHome, env = process.env) {
 }
 
 export function pointerPath(env = process.env) {
-  return env.BIGBRAIN_POINTER_PATH || DEFAULT_POINTER_PATH;
+  return env.BIGBRAIN_POINTER_PATH ||
+    (env.HOME ? path.resolve(env.HOME, '.config', 'bigbrain', 'default-brain-home') : DEFAULT_POINTER_PATH);
 }
 
 export function userEnvPath(env = process.env) {
