@@ -1696,26 +1696,37 @@ export async function backupGitChanges(config, message, { runGit = git } = {}) {
   const repoRoot = (await runGit(config.brainDir, ['rev-parse', '--show-toplevel'])).stdout.trim();
   const previous = gitBackupQueues.get(repoRoot) || Promise.resolve();
   const pending = previous.then(async () => {
-    const status = await runGit(repoRoot, ['status', '--porcelain']);
-    if (!status.stdout.trim()) return { committed: false, pushed: false };
-
-    const relativeBrainDir = path.relative(repoRoot, config.brainDir) || '.';
+    let relativeBrainDir = path.relative(repoRoot, config.brainDir) || '.';
+    if (relativeBrainDir.startsWith('..')) relativeBrainDir = path.relative(repoRoot, await fs.realpath(config.brainDir)) || '.';
     const runtimePathPrefix = relativeBrainDir === '.' ? '' : `${relativeBrainDir}/`;
-    await runGit(repoRoot, ['pull', '--rebase', '--autostash']);
-    await runGit(repoRoot, [
-      'add',
-      '--',
-      relativeBrainDir,
+    const paths = [
+      '--', relativeBrainDir,
       `:(exclude)${runtimePathPrefix}.bigbrain-state`,
       `:(exclude)${runtimePathPrefix}.bigbrain-state/**`,
-    ]);
-    const staged = await runGit(repoRoot, ['diff', '--cached', '--quiet']).catch((error) => error);
-    if (staged && staged.code === 0) return { committed: false, pushed: false };
-    if (staged && staged.code !== 1) throw staged;
-    const stagedNames = await runGit(repoRoot, ['diff', '--cached', '--name-only']);
-    if (!stagedNames.stdout.trim()) return { committed: false, pushed: false };
-
-    await runGit(repoRoot, ['commit', '-m', message]);
+      `:(exclude,glob)${runtimePathPrefix}**/.bigbrain-write-*`,
+    ];
+    // A failed push leaves a clean worktree. Mark backup commits durably so a
+    // fresh process can retry them without publishing unrecognized local work.
+    const marker = 'BigBrain-Backup: ' + encodeURIComponent(config.brainId || relativeBrainDir);
+    const outgoing = await runGit(repoRoot, ['log', '--format=%H %(trailers:key=BigBrain-Backup,unfold,separator=%x2C)', '@{upstream}..HEAD']);
+    const unpushed = outgoing.stdout.trim().split('\n').filter(Boolean);
+    if (unpushed.some((line) => line.split(' ').slice(1).join(' ') !== marker)) {
+      throw new Error('Git backup paused because there are other unpushed commits. Review the local branch before retrying.');
+    }
+    if (unpushed.length) await runGit(repoRoot, ['push']);
+    const unchanged = { committed: false, pushed: unpushed.length > 0 };
+    const status = await runGit(repoRoot, ['status', '--porcelain', ...paths]);
+    if (!status.stdout.trim()) return unchanged;
+    // Fast-forwarding avoids autostashing or rebasing an unrelated staged edit.
+    await runGit(repoRoot, ['pull', '--ff-only']);
+    await runGit(repoRoot, ['add', ...paths]);
+    try {
+      await runGit(repoRoot, ['diff', '--cached', '--quiet', ...paths]);
+      return unchanged;
+    } catch (error) {
+      if (error.code !== 1) throw error;
+    }
+    await runGit(repoRoot, ['commit', '-m', message, '--trailer', marker, '--only', ...paths]);
     await runGit(repoRoot, ['push']);
     return { committed: true, pushed: true };
   });
