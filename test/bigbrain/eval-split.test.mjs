@@ -28,3 +28,14 @@ test('a frozen evaluation can only be claimed once, even concurrently', async t 
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal(results.find(r => r.reason).reason.code, 'EEXIST');
 });
+
+test('missing private labels cannot silently pass using the synthetic suite', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const home = await mkdtemp(join(tmpdir(), 'missing-private-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const cli = spawnSync(process.execPath, ['bin/bigbrain.js', 'eval', 'retrieval', '--private', '--no-ai'], {
+    encoding: 'utf8', env: { HOME: home },
+  });
+  assert.notEqual(cli.status, 0);
+  assert.match(cli.stderr, /No private retrieval cases/);
+});

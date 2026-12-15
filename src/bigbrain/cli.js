@@ -807,6 +807,9 @@ async function handleEval(args, global) {
     const casesPath = argValue(args, '--cases');
     const usePrivateDefault = args.includes('--private');
     const loadedDefault = !casesPath && usePrivateDefault ? await maybeLoadDefaultPrivateRetrievalEvalCases() : null;
+    if (usePrivateDefault && !casesPath && !loadedDefault) {
+      throw new Error('No private retrieval cases found. Provide --cases <path> or configure the private suite.');
+    }
     const common = {
       mode: argValue(args, '--mode') || undefined,
       arm: argValue(args, '--arm') || null,
