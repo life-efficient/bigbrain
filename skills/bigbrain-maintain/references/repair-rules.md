@@ -20,6 +20,12 @@ Filing rules may require collection-specific checks beyond runtime health. Inspe
 
 Classify exact affected paths and findings in the unresolved-work ledger, linking the full report. A large historical backlog does not justify suppressing a failed check. Repair only individually evidenced candidates within the normal batch bound, then rerun the affected validator and retain both results. For meeting findings, establish that the meeting occurred from retained evidence; use its actual source start time or a supported date with missing precision explicitly retained. Never fill an event date from page creation or a maintenance timestamp. Do not fabricate attendance, follow-ups, delivery, or commitments, bulk-generate boilerplate sections or tasks, or reopen completed work merely to clear validation. Unresolved ownership, date or source evidence remains a specific deferred finding.
 
+### Explicit route exceptions
+
+Honor a collection validator exception only when the current active filing/protocol section explicitly authorizes that route and primary source evidence establishes that the exact record belongs to it. Historical timeline statements, titles, filenames, or missing participant metadata alone are insufficient. Match the source identity, linked indexed evidence and raw artifact where required, and retain independent date, task-ownership and backlink checks; an exception to one obligation is not a blanket pass.
+
+For example, when the active personal protocol routes a verified Chinese lesson exclusively to Polyglot and prohibits standard Brain meeting/task/follow-up writes, do not fabricate lesson follow-up tasks or rewrite historical lesson pages to satisfy the standard-meeting contract. Report exact policy-backed exclusions separately from repaired pages and unresolved findings, with the policy and source proof. If policy is absent, historical-only, or conflicts with the source, defer the precise route finding instead of extending the exclusion to all language-related meetings.
+
 ## Filing and page shape
 
 For missing collection `FILING.md`, inspect existing pages, parent rules, and the installed collection template. Restore the matching template only when it reflects the established collection. For a legitimate custom collection, write narrowly scoped guidance from actual page usage and existing approved taxonomy; do not invent a new collection or migrate pages solely to silence health.
