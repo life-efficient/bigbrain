@@ -3077,6 +3077,12 @@ function toolNames(listed) {
 test('a passage from an oversized semantic result can be read independently at its indexed revision', async t => {
   const { syncBrain } = await import('../../src/bigbrain/sync.js');
   const { searchBrain } = await import('../../src/bigbrain/search.js');
+  // The server runs a sync before the test installs its deterministic vectors.
+  const originalApiKey = process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  t.after(() => {
+    if (originalApiKey !== undefined) process.env.OPENAI_API_KEY = originalApiKey;
+  });
   const fixture = await createFixture('bigbrain-passage-read-');
   t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
   const config = await loadConfig({ configPath: fixture.configPath });

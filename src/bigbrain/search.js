@@ -10,7 +10,9 @@ import {
   listPageAliasRecords,
   semanticSearch,
 } from './db.js';
-import { DEFAULT_SEARCH_CONTEXT_MAX_BYTES } from './constants.js';
+import { embeddingRows } from './embedding-index.js';
+import { buildRankedRetrievalContext } from './retrieval-context.js';
+export { buildRankedRetrievalContext, formatRetrievalContext } from './retrieval-context.js';
 import { buildFullDocumentEmbeddingInput } from './embedding-payload.js';
 import { contentRevision } from './content-writer.js';
 import { pageIdentity } from './page-identity.js';
@@ -248,14 +250,12 @@ export async function searchBrain({
     }
   }
   const finalResults = fused.slice(0, resolvedLimit);
-  const hydratedResults = await hydrateRankedResults(db, finalResults, config.brainId);
+  const hydratedResults = await hydrateRankedResults(db, finalResults, config.brainId, query);
   const retrievalContext = buildRankedRetrievalContext(hydratedResults, {
     maxBytes: config.searchContextMaxBytes ?? config.answerContextMaxBytes,
   });
   if (retrievalContext.omitted_pages.length > 0) {
-    warnings.push(retrievalContext.stop_reason === 'missing_content'
-      ? `Retrieval context omitted ${retrievalContext.omitted_pages.length} page(s) because complete indexed page content was unavailable. Read the relevant pages directly before answering.`
-      : `Retrieval context omitted ${retrievalContext.omitted_pages.length} page(s) because the next complete page would exceed search_context_max_bytes=${retrievalContext.max_bytes}. No page content was truncated. Read omitted pages directly when needed.`);
+    warnings.push(`Retrieval context omitted ${retrievalContext.omitted_pages.length} page(s) due to missing content or the byte budget. No page content was truncated. Read omitted pages directly when needed.`);
   }
   return {
     mode: resolvedMode,
@@ -264,7 +264,7 @@ export async function searchBrain({
     queries,
     lexical: (lexicalLists[0] ?? []).map((result) => compactResult(result, explain)),
     semantic: (semanticLists[0] ?? []).map((result) => compactResult(result, explain)),
-    fused: hydratedResults.map(({ retrieval_content, ...result }) => compactResult(result, explain)),
+    fused: hydratedResults.map(({ retrieval_content, getPassage, ...result }) => compactResult(result, explain)),
     retrieval_context: retrievalContext,
     reranking,
     ablation_arm: resolvedAblationArm,
@@ -312,71 +312,32 @@ export async function queryBrain({
   };
 }
 
-export function buildRankedRetrievalContext(results, {
-  maxBytes = DEFAULT_SEARCH_CONTEXT_MAX_BYTES,
-} = {}) {
-  const max = normalizeContextByteBudget(maxBytes);
-  const included = [];
-  let context = '';
-  let stopReason = null;
+// Resolve the match against the exact Markdown revision returned to the caller.
+// A stored preview may be stale or end mid-sentence and is never used as evidence.
+function selectPassage(page, key, terms) {
+  const rows = embeddingRows(page);
+  const match = rows.get(key);
+  if (match && match.kind !== 'overview' && match.kind !== 'full_document') return match;
 
-  for (const result of results) {
-    const pageContent = String(result.retrieval_content ?? result.embedding_text ?? '');
-    if (!pageContent) {
-      stopReason = 'missing_content';
-      break;
+  // Keyword hits and broad page matches have no specific child. Prefer a
+  // passage containing query terms in its body, excluding the common title.
+  let best = rows.get('overview');
+  let bestScore = 0;
+  for (const row of rows.values()) {
+    if (row.kind === 'full_document' || row.kind === 'overview') continue;
+    const body = row.text.slice(row.text.indexOf('\n\n') + 2);
+    const tokens = new Set(comparableTokens(body));
+    const score = terms.filter(term => tokens.has(term)).length;
+    if (score > bestScore || (!best && row.kind === 'page_summary')) {
+      best = row;
+      bestScore = score;
     }
-    const candidate = [...included, { ...result, retrieval_content: pageContent }];
-    const candidateContext = renderRetrievalContext(candidate);
-    if (Buffer.byteLength(candidateContext, 'utf8') > max) {
-      stopReason = 'budget';
-      break;
-    }
-    included.push(candidate[candidate.length - 1]);
-    context = candidateContext;
   }
-
-  return {
-    context,
-    max_bytes: max,
-    used_bytes: Buffer.byteLength(context, 'utf8'),
-    included_pages: included.map((result) => result.slug),
-    omitted_pages: results.slice(included.length).map((result, index) => ({
-      slug: result.slug,
-      reason: index === 0
-        ? stopReason === 'missing_content' ? 'missing_indexed_content' : 'over_budget'
-        : 'after_ranked_prefix_stop',
-    })),
-    stop_reason: stopReason,
-  };
+  return best;
 }
 
-export function formatRetrievalContext(results, options = {}) {
-  return buildRankedRetrievalContext(results, options).context;
-}
-
-function renderRetrievalContext(results) {
-  const preferredSources = results.slice(0, 3).map((result, index) => (
-    `${index + 1}. ${result.slug} — ${result.title || result.slug}`
-  ));
-
-  const entries = results.map((result, index) => [
-    `Result ${index + 1}`,
-    `Slug: ${result.slug}`,
-    'Complete page embedding text:',
-    result.retrieval_content,
-  ].join('\n'));
-
-  return [
-    'Top-ranked sources:',
-    preferredSources.length ? preferredSources.join('\n') : 'none',
-    '',
-    'Retrieved complete page content:',
-    entries.join('\n\n'),
-  ].join('\n');
-}
-
-async function hydrateRankedResults(db, results, brainId) {
+async function hydrateRankedResults(db, results, brainId, query) {
+  const terms = [...new Set(comparableTokens(query))];
   const rows = await getPageContentRecordsBySlugs(db, results.map((result) => result.slug));
   const bySlug = new Map(rows.map((row) => [row.slug, row]));
   return results.map((result) => {
@@ -386,14 +347,9 @@ async function hydrateRankedResults(db, results, brainId) {
     return {
       ...result, page_id: pageIdentity(brainId, row.slug, page.frontmatter),
       revision: contentRevision(row.body_markdown), retrieval_content: buildFullDocumentEmbeddingInput(page),
+      getPassage: () => selectPassage(page, result.embedding_key, terms),
     };
   });
-}
-
-function normalizeContextByteBudget(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric <= 0) return DEFAULT_SEARCH_CONTEXT_MAX_BYTES;
-  return Math.floor(numeric);
 }
 
 async function resolveQueries({ query, config, apiKey, warnings, expansionEnabled }) {
@@ -646,6 +602,7 @@ async function rerankResults({ db, config, apiKey, query, results, reranker }) {
   const candidateLimit = 30;
   const hydrated = await hydrateRankedResults(db, results.slice(0, candidateLimit));
   const { context, ...coverage } = buildRankedRetrievalContext(hydrated, {
+    wholePagePrefix: true,
     maxBytes: config.searchContextMaxBytes ?? config.answerContextMaxBytes,
   });
   const candidates = hydrated.slice(0, coverage.included_pages.length);

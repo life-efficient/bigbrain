@@ -2101,7 +2101,7 @@ function toolDefinitions(config = null) {
     },
     {
       name: 'search',
-      description: 'Retrieve ranked BigBrain pages using lexical and semantic search. Returns complete page embedding payloads without operational frontmatter in budgeted retrieval_context, plus included and omitted page slugs. Answer from this evidence in the calling harness; read omitted pages when needed. Default balanced mode uses no answer-generation, expansion, or reranking model.',
+      description: 'Retrieve ranked BigBrain pages using lexical and semantic search. Use retrieval_context for evidence. It includes complete pages or labeled passages when space is limited. Check passages and omitted_pages before assuming completeness. Use read with the slug, passage_key and expected_revision to verify a passage, or read the full page for context. Default balanced mode uses no answer-generation, expansion, or reranking model.',
       inputSchema: {
         type: 'object',
         properties: {

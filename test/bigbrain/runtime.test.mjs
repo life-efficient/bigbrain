@@ -2179,3 +2179,66 @@ async function waitForStdoutLine(child, chunks, pattern) {
     onData();
   });
 }
+
+test('context reserves evidence across sources and skips missing or oversized results', () => {
+  const passage = { kind: 'section', key: 'section:sample', text: 'Terms\n\nRenewal in November.' };
+  const results = [
+    { slug: 'long', retrieval_content: '詳細'.repeat(140), getPassage: () => passage },
+    { slug: 'missing', retrieval_content: '', embedding_text: 'preview must not leak' },
+    { slug: 'oversized', retrieval_content: '🙂'.repeat(400) },
+    { slug: 'small', retrieval_content: '保険'.repeat(120) },
+  ];
+  const packed = buildRankedRetrievalContext(results, { maxBytes: 1200 });
+  assert.deepEqual(packed.included_pages, ['long', 'small']);
+  assert.deepEqual(packed.omitted_pages, [
+    { slug: 'missing', reason: 'missing_indexed_content' },
+    { slug: 'oversized', reason: 'over_budget' },
+  ]);
+  assert.match(packed.context, /Passage only \(section\)/);
+  assert.match(packed.context, /Renewal in November/);
+  assert.match(packed.context, /保険/);
+  assert.doesNotMatch(packed.context, /詳細|🙂|preview/);
+  assert.equal(packed.used_bytes, Buffer.byteLength(packed.context));
+  assert.ok(packed.used_bytes <= packed.max_bytes);
+
+  const expanded = buildRankedRetrievalContext(results.slice(0, 3), { maxBytes: 1200 });
+  assert.match(expanded.context, /詳細/);
+  assert.deepEqual(expanded.passages, []);
+});
+
+test('semantic and keyword search return verifiable passages from oversized indexed pages', async t => {
+  const fixture = await createFixture('bigbrain-evidence-passages-');
+  t.after(() => fs.rm(fixture.rootDir, { recursive: true, force: true }));
+  const markdown = '---\ntitle: Agreement\npriority: p1\n---\n# Agreement\n## Background\n' +
+    'Unrelated details. '.repeat(4000) + '\n## Renewal\nCobalt renews in November.\n---\n## Timeline\n- 2026-03-21: Terms confirmed.\n';
+  await writeMarkdown(fixture.brainHome, 'deals/agreement.md', markdown);
+  const config = await loadConfig({ configPath: fixture.configPath });
+  config.searchContextMaxBytes = 600;
+  await syncBrain({ config, apiKey: 'mock-key', embedder: async texts =>
+    texts.map(text => text.includes('Terms confirmed.') ? [1, 0] : [0, 1]) });
+  const db = await openDatabase(config);
+  t.after(() => db.close());
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true, json: async () => ({ data: [{ embedding: [1, 0] }] }),
+  }));
+  const { readPassage } = await import('../../src/bigbrain/embedding-index.js');
+  for (const [apiKey, query, kind, target] of [
+    ['mock-key', 'when was the contract signed', 'timeline_entry', /Terms confirmed/],
+    [null, 'Cobalt', 'section', /Cobalt renews in November/],
+  ]) {
+    const result = await searchBrain({ db, config, query, apiKey });
+    const { context, passages, included_pages, omitted_pages } = result.retrieval_context;
+    assert.deepEqual(included_pages, ['deals/agreement']);
+    assert.deepEqual(omitted_pages, []);
+    assert.equal(passages.length, 1);
+    const [entry] = passages;
+    assert.equal(entry.kind, kind);
+    assert.equal(entry.revision, result.fused[0].revision);
+    assert.equal(entry.page_id, result.fused[0].page_id);
+    const read = readPassage({ ...entry, markdown }, entry.passage_key, entry.revision);
+    assert.ok(context.includes(read.text));
+    assert.match(context, target);
+    assert.doesNotMatch(context, /Unrelated details|priority: p1/);
+    assert.ok(Buffer.byteLength(context) <= config.searchContextMaxBytes);
+  }
+});

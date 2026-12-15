@@ -6,7 +6,7 @@ import { buildEmbeddingTree } from './embedding-payload.js';
 const managedKinds = "('full_document','overview','page_summary','section','timeline_entry')";
 const hash = text => createHash('sha256').update(text).digest('hex');
 
-function embeddingRows(page) {
+export function embeddingRows(page) {
   const desired = new Map();
   for (const row of buildEmbeddingTree(page)) {
     const digest = hash(row.text);

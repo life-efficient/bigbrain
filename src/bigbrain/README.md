@@ -35,15 +35,14 @@ engine.
    `retrieval_context` for the calling agent harness.
 6. The context contains:
    - the top-ranked source slugs first
-   - then complete page embedding payloads in rank order
-   - only a contiguous ranked prefix that fits within the shared
+   - full page content or clearly labeled passages, in rank order
+   - evidence from as many ranked pages as fit within the shared
      `search_context_max_bytes` budget
-   - no partially truncated page content
 7. The calling harness generates the answer from that evidence, cites source
    slugs, and identifies gaps. BigBrain performs no internal answer synthesis.
 
 `retrieval_context` has the shape
-`{context, max_bytes, used_bytes, included_pages, omitted_pages, stop_reason}`.
+`{context, max_bytes, used_bytes, included_pages, passages, omitted_pages, stop_reason}`.
 The default `search_context_max_bytes` is `65536`, configurable with
 `BIGBRAIN_SEARCH_CONTEXT_MAX_BYTES`. Legacy `answer_context_max_bytes` and
 `BIGBRAIN_ANSWER_CONTEXT_MAX_BYTES` are supported as fallbacks. The budget counts
@@ -51,9 +50,17 @@ the exact UTF-8 bytes of the rendered context, including labels and separators;
 it is not a token budget or a cap on the entire response. It applies in all
 modes, including `tokenmax`.
 
-Packing stops at the first missing or over-budget ranked page. Later pages are
-reported as omitted, even if a smaller one could fit; no page is partially
-truncated. Full page content is emitted only in `retrieval_context.context`,
+When full pages exceed the budget, search first packs one matching passage
+per source, skipping missing or oversized entries and continuing down the list.
+Remaining space goes to expanding sources to full pages in rank order.
+`included_pages` covers both full pages and passages. Each passage in
+`passages` identifies its slug, page ID, revision, passage key and kind.
+Use `read` with the slug as `path`, `passage_key` and the revision as
+`expected_revision` to verify it. Read the full page before drawing conclusions
+that depend on omitted context. `stop_reason` describes the first skipped
+source. `omitted_pages` gives the reason for each skipped source.
+
+Full page content is emitted only in `retrieval_context.context`,
 without duplicate full bodies or embedding payloads in `lexical`, `semantic`,
 `fused`, or explanation diagnostics. Ranked metadata and snippets remain useful
 for inspection, with summary and snippet previews capped at 240 characters
